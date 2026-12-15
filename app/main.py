@@ -1,4 +1,3 @@
-import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Response
@@ -8,28 +7,29 @@ from redis.asyncio import Redis
 from .api import admin, chat
 from .config import Settings
 from .core.circuit_breaker import Breaker
+from .core.logging import RequestLoggingMiddleware, configure_logging
 from .db import Database
 from .providers import build_route
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-
 
 def create_app(settings: Settings | None = None, redis=None, route=None) -> FastAPI:
+    configure_logging()
     settings = settings or Settings()
+    route = route if route is not None else build_route(settings)
+    if not route:
+        raise ValueError("Configure at least one provider in PROVIDER_ORDER")
     db = Database(settings.database_url)
     redis = redis or Redis.from_url(settings.redis_url, decode_responses=True)
-    route = route if route is not None else build_route(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await db.create_all()
-        if not app.state.route:
-            logging.getLogger("gateway").warning("No providers configured. Check your .env")
         yield
         await redis.aclose()
         await db.dispose()
 
     app = FastAPI(title="LLM Gateway", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(RequestLoggingMiddleware)
     app.state.settings = settings
     app.state.db = db
     app.state.redis = redis

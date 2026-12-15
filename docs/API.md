@@ -6,6 +6,8 @@ Additive optional fields can ship within v1. Removing a field, changing its mean
 
 ## Errors
 
+Each HTTP response carries a server-generated `X-Request-ID`. Use it to find the corresponding JSON request-completion and provider retry records. Process lifecycle records use `startup` in the request ID field. Logs omit request bodies, completions, headers and URL query strings.
+
 Handled request errors use a JSON detail field. Most contain a human-readable string. FastAPI input-validation errors contain a list of field error objects. Clients should branch on status and use Retry-After when present.
 
 | HTTP status | Meaning |
