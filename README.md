@@ -18,6 +18,10 @@ See the [architecture](ARCHITECTURE.md), [requirements](docs/SRS.md), [API contr
 - API keys stored as SHA-256 hashes; prompts and responses are never logged or stored
 
 ## Quick start
+Set a nonempty `ADMIN_TOKEN` and at least one provider pair in `.env` before starting. For OpenAI, set `OPENAI_API_KEY` and `OPENAI_MODEL`. For the bundled local Ollama service, set `OLLAMA_BASE_URL=http://ollama:11434` and `OLLAMA_MODEL` to an installed model. Include the chosen provider in `PROVIDER_ORDER`. Invalid or incomplete provider settings stop startup.
+
+`REQUEST_TIMEOUT` is the deadline in seconds for each upstream HTTP attempt. Retries and fallbacks can extend the duration of a gateway request.
+
 ```bash
 cp .env.example .env        # fill in your keys, models, ADMIN_TOKEN, prices
 docker compose up -d --build

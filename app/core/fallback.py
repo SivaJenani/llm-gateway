@@ -25,7 +25,7 @@ async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, brea
 
     for idx, adapter in enumerate(adapters):
         if breaker and await breaker.is_open(adapter.name):
-            log.info("skip provider=%s reason=circuit_open", adapter.name)
+            log.info("circuit_open", extra={"provider": adapter.name})
             continue
 
         for attempt in range(attempts):
@@ -36,7 +36,10 @@ async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, brea
                 last = e
                 if not e.should_fallback:
                     raise  # 400/422: caller's fault
-                log.warning("provider=%s attempt=%d status=%s", adapter.name, attempt + 1, e.status)
+                log.warning(
+                    "provider_failed",
+                    extra={"provider": adapter.name, "attempt": attempt + 1, "status": e.status},
+                )
                 if breaker:
                     await breaker.record_failure(adapter.name)
                     if await breaker.is_open(adapter.name):
@@ -54,6 +57,6 @@ async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, brea
                 result["fallback_reason"] = f"status={last.status}"
             return result
 
-        log.warning("provider=%s exhausted, falling back", adapter.name)
+        log.warning("provider_exhausted", extra={"provider": adapter.name})
 
     raise AllProvidersFailed(str(last) if last else "no healthy providers available")

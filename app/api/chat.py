@@ -3,7 +3,6 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from .. import metrics
@@ -12,21 +11,9 @@ from ..core.errors import AllProvidersFailed, ProviderError
 from ..core.fallback import execute
 from ..core.rate_limit import check_rate_limit
 from ..models import Team, UsageLog
+from .schemas import ChatCompletion, ChatRequest
 
 router = APIRouter()
-
-
-class Message(BaseModel):
-    role: str
-    content: str
-
-
-class ChatRequest(BaseModel):
-    # OpenAI-compatible: extra fields such as "model" are accepted and ignored,
-    # because the gateway decides the model.
-    model_config = ConfigDict(extra="allow")
-    messages: list[Message] = Field(min_length=1)
-    max_tokens: int = Field(default=512, ge=1, le=8192)
 
 
 async def _month_spend(session, team_id: int) -> float:
@@ -38,7 +25,7 @@ async def _month_spend(session, team_id: int) -> float:
     return float((await session.execute(q)).scalar_one())
 
 
-@router.post("/v1/chat/completions")
+@router.post("/v1/chat/completions", response_model=ChatCompletion)
 async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenticate)):
     st = request.app.state
 
@@ -126,7 +113,7 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
         "choices": [
             {
                 "index": 0,
-                "finish_reason": "stop",
+                "finish_reason": result.get("finish_reason", "stop"),
                 "message": {"role": "assistant", "content": result["text"]},
             }
         ],
