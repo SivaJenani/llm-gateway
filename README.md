@@ -1,1 +1,71 @@
-# llm-gateway
+# LLM Gateway with Fallback Routing
+
+One OpenAI-compatible endpoint in front of OpenAI, Anthropic and Ollama.
+If the primary provider fails, the gateway retries and then fails over to the
+next provider. The calling app never changes its API integration.
+
+## Features
+See the [architecture](ARCHITECTURE.md), [requirements](docs/SRS.md), [API contract](docs/API.md) and [development workflow](docs/ENGINEERING.md).
+
+- Unified `POST /v1/chat/completions` (OpenAI-compatible request and response)
+- Ordered fallback routing (`PROVIDER_ORDER`)
+- Timeouts, retries with exponential backoff + jitter, `Retry-After` honored
+- Retries only 429/500/502/503/504/529 and network errors; never 400/422
+- 401/403/404 from a provider (bad key) skip to the next provider without retrying
+- Redis circuit breaker per provider
+- Per-key rate limiting (Redis), per-team monthly budgets
+- Token, cost and latency tracking (Postgres), Prometheus metrics at `/metrics`
+- API keys stored as SHA-256 hashes; prompts and responses are never logged or stored
+
+## Quick start
+```bash
+cp .env.example .env        # fill in your keys, models, ADMIN_TOKEN, prices
+docker compose up -d --build
+```
+Local without Docker: run Postgres and Redis, then
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:create_app --factory --reload
+```
+
+## Use it
+```bash
+# 1. create a team with a $10 monthly budget
+curl -X POST localhost:8000/admin/teams -H "X-Admin-Token: $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" -d '{"name":"demo","monthly_budget_usd":10}'
+
+# 2. create an API key for it (shown once)
+curl -X POST localhost:8000/admin/keys -H "X-Admin-Token: $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" -d '{"team_id":1,"rpm_limit":30}'
+
+# 3. call the gateway
+curl -X POST localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer gw-..." -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Say hi"}]}'
+```
+The response includes a `gateway` block: provider used, `fallback_used`, attempts, latency, cost.
+
+Works with the OpenAI SDK: set `base_url="http://localhost:8000/v1"` and `api_key="gw-..."`.
+
+## Admin endpoints (header `X-Admin-Token`)
+`POST /admin/teams`, `POST /admin/keys`, `DELETE /admin/keys/{id}`,
+`GET /admin/usage?team_id=`, `GET /admin/providers` (circuit state).
+
+## Demo the failover
+Set `OPENAI_BASE_URL`-style breakage by using an invalid OpenAI model name or
+turning off the network for that provider, then call the gateway.
+The answer arrives from Anthropic with `"fallback_used": true`.
+
+## Tests
+```bash
+pytest
+```
+Covers retry rules, fallback order, retry-after, circuit breaker, auth,
+rate limiting, budgets, and end-to-end failover with mocked providers.
+
+## Not included yet (next steps)
+- Streaming (SSE). Rule to follow: fall back only if no tokens were sent yet
+- Alembic migrations (tables are created on startup for now)
+- React dashboard, Grafana dashboards, OpenTelemetry tracing
+- Restrict `/metrics` and `/admin` at your reverse proxy before going public
