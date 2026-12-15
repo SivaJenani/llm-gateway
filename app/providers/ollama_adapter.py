@@ -1,4 +1,19 @@
+from pydantic import BaseModel, Field, ValidationError
+
+from ..core.errors import ProviderError
 from .base import ProviderAdapter
+
+
+class _Message(BaseModel):
+    content: str
+
+
+class _Reply(BaseModel):
+    message: _Message
+    prompt_eval_count: int = Field(default=0, ge=0)
+    eval_count: int = Field(default=0, ge=0)
+    done_reason: str | None = None
+    model: str | None = None
 
 
 class OllamaAdapter(ProviderAdapter):
@@ -19,9 +34,14 @@ class OllamaAdapter(ProviderAdapter):
             },
             timeout,
         )
+        try:
+            reply = _Reply.model_validate(d)
+        except ValidationError:
+            raise ProviderError("Invalid Ollama completion", 502) from None
         return {
-            "text": d["message"]["content"],
-            "prompt_tokens": d.get("prompt_eval_count", 0),
-            "completion_tokens": d.get("eval_count", 0),
-            "model": d.get("model", self.model),
+            "finish_reason": "length" if reply.done_reason == "length" else "stop",
+            "text": reply.message.content,
+            "prompt_tokens": reply.prompt_eval_count,
+            "completion_tokens": reply.eval_count,
+            "model": reply.model or self.model,
         }

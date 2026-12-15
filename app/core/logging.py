@@ -26,10 +26,11 @@ class JsonFormatter(logging.Formatter):
             "request_completed",
             "circuit_open",
             "provider_failed",
+            "provider_answered",
             "provider_exhausted",
         }:
             fields["event"] = str(record.msg)
-            for key in ("status", "provider", "attempt"):
+            for key in ("status", "provider", "attempt", "reason", "model", "fallback_reason"):
                 if hasattr(record, key):
                     fields[key] = getattr(record, key)
         else:

@@ -7,8 +7,16 @@ FALLBACK_ONLY_STATUSES = {401, 403, 404}
 class ProviderError(Exception):
     """Error from an upstream provider. status=None means network error/timeout."""
 
-    def __init__(self, message: str, status: int | None = None, retry_after: float | None = None):
+    def __init__(
+        self,
+        message: str,
+        status: int | None = None,
+        retry_after: float | None = None,
+        *,
+        reason: str | None = None,
+    ):
         super().__init__(message)
+        self.reason = reason or (f"http_{status}" if status is not None else "network_error")
         self.status = status
         self.retry_after = retry_after
 

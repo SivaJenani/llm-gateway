@@ -1,4 +1,24 @@
+from pydantic import BaseModel, Field, ValidationError
+
+from ..core.errors import ProviderError
 from .base import ProviderAdapter
+
+
+class _Block(BaseModel):
+    type: str
+    text: str = ""
+
+
+class _Usage(BaseModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
+class _Reply(BaseModel):
+    content: list[_Block]
+    usage: _Usage
+    model: str | None = None
+    stop_reason: str | None = None
 
 
 class AnthropicAdapter(ProviderAdapter):
@@ -20,9 +40,14 @@ class AnthropicAdapter(ProviderAdapter):
             body,
             timeout,
         )
+        try:
+            reply = _Reply.model_validate(d)
+        except ValidationError:
+            raise ProviderError("Invalid Anthropic completion", 502) from None
         return {
-            "text": "".join(b.get("text", "") for b in d["content"] if b["type"] == "text"),
-            "prompt_tokens": d["usage"]["input_tokens"],
-            "completion_tokens": d["usage"]["output_tokens"],
-            "model": d.get("model", self.model),
+            "finish_reason": "length" if reply.stop_reason == "max_tokens" else "stop",
+            "text": "".join(b.text for b in reply.content if b.type == "text"),
+            "prompt_tokens": reply.usage.input_tokens,
+            "completion_tokens": reply.usage.output_tokens,
+            "model": reply.model or self.model,
         }
