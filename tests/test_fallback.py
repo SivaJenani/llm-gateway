@@ -53,6 +53,14 @@ async def test_all_fail():
         await execute([a, b], MSGS, 10)
 
 
+async def test_backup_retry_preserves_cause_of_switch():
+    primary = Fake("primary", [ProviderError("bad credentials", 401)])
+    backup = Fake("backup", [ProviderError("busy", 429), "ok"])
+    result = await execute([primary, backup], MSGS, 10)
+    assert result["attempts"] == 3
+    assert result["fallback_reason"] == "primary:http_401"
+
+
 async def test_retry_after_is_honored(monkeypatch):
     seen = []
     monkeypatch.setattr("app.core.fallback.backoff", lambda attempt, ra: seen.append(ra) or 0)

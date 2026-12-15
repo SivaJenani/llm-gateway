@@ -9,9 +9,9 @@ log = logging.getLogger("gateway.fallback")
 
 def backoff(attempt: int, retry_after: float | None) -> float:
     """Honor retry-after if present, else exponential backoff with jitter."""
-    if retry_after:
-        return min(retry_after, 30.0)
-    return min(8.0, 0.5 * 2**attempt) * random.uniform(0.5, 1.5)
+    if retry_after is not None:
+        return retry_after
+    return min(8.0, 0.5 * 2 ** min(attempt, 4)) * random.uniform(0.5, 1.5)
 
 
 async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, breaker=None) -> dict:
@@ -23,27 +23,35 @@ async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, brea
     last: ProviderError | None = None
     total_attempts = 0
 
+    fallback_reason = None
     for idx, adapter in enumerate(adapters):
-        if breaker and await breaker.is_open(adapter.name):
-            log.info("circuit_open", extra={"provider": adapter.name})
-            continue
-
+        failure_reason = None
         for attempt in range(attempts):
+            if breaker and await breaker.is_open(adapter.name):
+                failure_reason = f"{adapter.name}:circuit_open"
+                log.info("circuit_open", extra={"provider": adapter.name})
+                break
             total_attempts += 1
             try:
                 result = await adapter.complete(messages, max_tokens, timeout)
             except ProviderError as e:
                 last = e
-                if not e.should_fallback:
-                    raise  # 400/422: caller's fault
+                failure_reason = f"{adapter.name}:{e.reason}"
                 log.warning(
                     "provider_failed",
-                    extra={"provider": adapter.name, "attempt": attempt + 1, "status": e.status},
+                    extra={
+                        "provider": adapter.name,
+                        "attempt": attempt + 1,
+                        "status": e.status,
+                        "reason": e.reason,
+                    },
                 )
-                if breaker:
-                    await breaker.record_failure(adapter.name)
-                    if await breaker.is_open(adapter.name):
-                        break
+                if not e.should_fallback:
+                    raise
+                if breaker and await breaker.record_failure(adapter.name):
+                    break
+                if e.retry_after is not None and e.retry_after > 30:
+                    break
                 if not e.retryable:
                     break  # 401/403/404: don't retry, move to next provider
                 if attempt < attempts - 1:
@@ -53,10 +61,22 @@ async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, brea
             if breaker:
                 await breaker.record_success(adapter.name)
             result.update(provider=adapter.name, fallback_used=idx > 0, attempts=total_attempts)
-            if idx > 0 and last is not None:
-                result["fallback_reason"] = f"status={last.status}"
+            if idx > 0:
+                result["fallback_reason"] = fallback_reason
+            log.info(
+                "provider_answered",
+                extra={
+                    "provider": adapter.name,
+                    "model": result["model"],
+                    "attempt": total_attempts,
+                    "fallback_reason": fallback_reason if idx > 0 else None,
+                },
+            )
             return result
 
-        log.warning("provider_exhausted", extra={"provider": adapter.name})
+        fallback_reason = failure_reason
+        log.warning(
+            "provider_exhausted", extra={"provider": adapter.name, "reason": failure_reason}
+        )
 
     raise AllProvidersFailed(str(last) if last else "no healthy providers available")

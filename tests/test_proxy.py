@@ -78,7 +78,7 @@ async def test_openai_proxy_contract_and_log_privacy(make_client, respx_mock, ca
     logs = [json.loads(line) for line in output.splitlines()]
     assert all(row["request_id"] for row in logs)
     events = [row["event"] for row in logs if row["request_id"] == first.headers["X-Request-ID"]]
-    assert events == ["provider_failed", "request_completed"]
+    assert events == ["provider_failed", "provider_answered", "request_completed"]
 
 
 async def test_total_deadline(respx_mock):

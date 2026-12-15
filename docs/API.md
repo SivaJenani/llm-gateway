@@ -20,3 +20,9 @@ Handled request errors use a JSON detail field. Most contain a human-readable st
 | 502 | No provider completed the request |
 
 An unexpected application or infrastructure error can produce HTTP 500. Clients must tolerate a non-JSON body in that case. Provider retry and circuit behavior is internal. The service never returns provider credentials in its error contract.
+
+## Routing diagnostics
+
+Within a request, the gateway visits providers in `PROVIDER_ORDER`. Each provider gets at most `MAX_ATTEMPTS` calls, including its first call. HTTP 429, 500, 502, 503, 504 and 529, timeouts and network failures are retryable. Upstream 401, 403 and 404 switch providers immediately. Other upstream status codes stop routing. Retry delays use exponential backoff with jitter. A valid Retry-After in seconds or HTTP-date form takes precedence. Delays beyond 30 seconds move the request to the next provider.
+
+Use the response's request ID to read routing events in sequence. `provider_failed` records the per-provider attempt and cause. `circuit_open` identifies skipped providers. `provider_answered` records the responding provider, returned model, total attempts and the reason the preceding provider was bypassed. For example, `openai:http_429` records a rate-limited primary. The same fallback reason is saved with the usage record.
