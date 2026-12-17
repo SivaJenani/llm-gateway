@@ -1,4 +1,9 @@
 services:
+  ollama-backup:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama:ro
+    restart: unless-stopped
   ollama:
     image: ollama/ollama:latest
     volumes:
