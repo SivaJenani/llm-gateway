@@ -54,7 +54,7 @@ async def make_client(settings):
     async def _make(route):
         redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
         app = create_app(settings, redis=redis, route=route)
-        await app.state.db.create_all()
+        await app.state.db.migrate()
         c = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         clients.append((c, app))
         return c, app

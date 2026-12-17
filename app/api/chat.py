@@ -1,28 +1,16 @@
 import time
 import uuid
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func, select
 
 from .. import metrics
 from ..core.auth import authenticate
 from ..core.errors import AllProvidersFailed, ProviderError
 from ..core.fallback import execute
 from ..core.rate_limit import check_rate_limit
-from ..models import Team, UsageLog
 from .schemas import ChatCompletion, ChatRequest
 
 router = APIRouter()
-
-
-async def _month_spend(session, team_id: int) -> float:
-    now = datetime.now(timezone.utc)
-    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    q = select(func.coalesce(func.sum(UsageLog.cost_usd), 0.0)).where(
-        UsageLog.team_id == team_id, UsageLog.created_at >= start
-    )
-    return float((await session.execute(q)).scalar_one())
 
 
 @router.post("/v1/chat/completions", response_model=ChatCompletion)
@@ -33,13 +21,8 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
     await check_rate_limit(st.redis, auth["key_id"], auth["rpm_limit"])
 
     # 2. Budget
-    async with st.db.session_factory() as s:
-        team = await s.get(Team, auth["team_id"])
-        if (
-            team.monthly_budget_usd is not None
-            and await _month_spend(s, team.id) >= team.monthly_budget_usd
-        ):
-            raise HTTPException(402, "Monthly budget exhausted")
+    if await st.repo.budget_exhausted(auth["team_id"]):
+        raise HTTPException(402, "Monthly budget exhausted")
 
     # 3. Route with retry + fallback
     messages = [m.model_dump() for m in req.messages]
@@ -55,16 +38,12 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
         )
     except (ProviderError, AllProvidersFailed) as e:
         latency_ms = int((time.perf_counter() - started) * 1000)
-        async with st.db.session_factory() as s:
-            s.add(
-                UsageLog(
-                    team_id=auth["team_id"],
-                    api_key_id=auth["key_id"],
-                    status="failed",
-                    latency_ms=latency_ms,
-                )
-            )
-            await s.commit()
+        await st.repo.log_usage(
+            team_id=auth["team_id"],
+            api_key_id=auth["key_id"],
+            status="failed",
+            latency_ms=latency_ms,
+        )
         metrics.REQUESTS.labels("none", "failed").inc()
         if isinstance(e, ProviderError) and e.status in (400, 422):
             raise HTTPException(e.status, "Upstream rejected the request")
@@ -78,23 +57,19 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
         result["prompt_tokens"] * in_price + result["completion_tokens"] * out_price
     ) / 1_000_000
 
-    async with st.db.session_factory() as s:
-        s.add(
-            UsageLog(
-                team_id=auth["team_id"],
-                api_key_id=auth["key_id"],
-                provider=provider,
-                model=result["model"],
-                status="ok",
-                prompt_tokens=result["prompt_tokens"],
-                completion_tokens=result["completion_tokens"],
-                cost_usd=cost,
-                latency_ms=latency_ms,
-                fallback_used=result["fallback_used"],
-                fallback_reason=result.get("fallback_reason"),
-            )
-        )
-        await s.commit()
+    await st.repo.log_usage(
+        team_id=auth["team_id"],
+        api_key_id=auth["key_id"],
+        provider=provider,
+        model=result["model"],
+        status="ok",
+        prompt_tokens=result["prompt_tokens"],
+        completion_tokens=result["completion_tokens"],
+        cost_usd=cost,
+        latency_ms=latency_ms,
+        fallback_used=result["fallback_used"],
+        fallback_reason=result.get("fallback_reason"),
+    )
 
     metrics.REQUESTS.labels(provider, "ok").inc()
     metrics.LATENCY.labels(provider).observe(latency_ms / 1000)

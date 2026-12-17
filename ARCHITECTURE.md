@@ -14,6 +14,6 @@ A client sends a bearer-authenticated request to FastAPI. The chat handler reads
 
 PostgreSQL is the durable record of teams, key hashes and usage. Redis holds expiring counters shared by workers. Each gateway process builds its provider list at startup. The Compose override supplies local Ollama with a persistent model volume. The health endpoint reports the configured route. It does not probe provider credentials or inference.
 
-A provider outage can trigger retry or fallback. Database and Redis failures remain gateway dependency failures. Concurrent budget checks can admit multiple requests before their usage is recorded. The first release uses table creation at startup and requires a separate migration plan for schema changes.
+A provider outage can trigger retry or fallback. Database and Redis failures remain gateway dependency failures. Concurrent budget checks can admit multiple requests before their usage is recorded. Application startup applies versioned Alembic migrations. The repository owns team, key, budget and usage queries.
 
 See the [requirements](docs/SRS.md), [HTTP contract](docs/API.md) and [decision log](docs/adr/README.md).

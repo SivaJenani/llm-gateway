@@ -1,6 +1,8 @@
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from pathlib import Path
 
-from .models import Base
+from alembic import command
+from alembic.config import Config
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 class Database:
@@ -13,10 +15,14 @@ class Database:
         self.engine = create_async_engine(url, **kwargs)
         self.session_factory = async_sessionmaker(self.engine, expire_on_commit=False)
 
-    async def create_all(self) -> None:
-        # Fine for a first version. Move to Alembic migrations for production.
+    async def migrate(self) -> None:
+        def upgrade(connection):
+            config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
+
         async with self.engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(upgrade)
 
     async def dispose(self) -> None:
         await self.engine.dispose()
