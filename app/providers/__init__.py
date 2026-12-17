@@ -17,6 +17,10 @@ def build_route(settings: Settings) -> list[ProviderAdapter]:
         )
     if settings.ollama_base_url and settings.ollama_model:
         available["ollama"] = OllamaAdapter(settings.ollama_base_url, settings.ollama_model)
+        if settings.ollama_backup_url:
+            backup = OllamaAdapter(settings.ollama_backup_url, settings.ollama_model)
+            backup.name = "ollama_backup"
+            available[backup.name] = backup
 
     order = [p.strip() for p in settings.provider_order.split(",") if p.strip()]
     return [available[p] for p in order if p in available]

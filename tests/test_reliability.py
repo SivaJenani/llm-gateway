@@ -23,6 +23,24 @@ MESSAGES = [
 ]
 
 
+async def test_local_ollama_failover(respx_mock):
+    settings = Settings(
+        _env_file=None,
+        admin_token="test",
+        ollama_model="local",
+        ollama_base_url="http://local.test",
+        ollama_backup_url="http://backup.test",
+        provider_order="ollama,ollama_backup",
+    )
+    respx_mock.post(OLLAMA).mock(side_effect=httpx.ConnectError)
+    respx_mock.post("http://backup.test/api/chat").respond(
+        200, json={"message": {"content": "ok"}, "model": "local"}
+    )
+    result = await execute(build_route(settings), MESSAGES, 10)
+    assert result["provider"] == "ollama_backup" and result["fallback_used"]
+    assert result["attempts"] == 3 and result["fallback_reason"] == "ollama:network_error"
+
+
 def route(order):
     return build_route(
         Settings(

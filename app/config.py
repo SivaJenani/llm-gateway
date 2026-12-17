@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = Field(default=None, repr=False)
     anthropic_model: str = ""
     ollama_base_url: str | None = None
+    ollama_backup_url: str | None = None
     ollama_model: str = ""
 
     provider_order: str = "openai,anthropic,ollama"
@@ -51,11 +52,13 @@ class Settings(BaseSettings):
     @classmethod
     def validate_order(cls, value: str) -> str:
         names = [name.strip() for name in value.split(",")]
-        if set(names) - {"openai", "anthropic", "ollama"} or len(names) != len(set(names)):
+        if set(names) - {"openai", "anthropic", "ollama", "ollama_backup"} or len(names) != len(
+            set(names)
+        ):
             raise ValueError("PROVIDER_ORDER requires distinct supported provider names")
         return ",".join(names)
 
-    @field_validator("ollama_base_url")
+    @field_validator("ollama_base_url", "ollama_backup_url")
     @classmethod
     def validate_ollama_url(cls, value: str | None) -> str | None:
         if value:
