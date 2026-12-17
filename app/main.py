@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Response
+from fastapi import Depends, FastAPI, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -9,6 +10,8 @@ from redis.asyncio import Redis
 
 from .api import admin, chat
 from .config import Settings
+from .core.auth import require_admin
+from .core.body_limit import BodyLimitMiddleware
 from .core.circuit_breaker import Breaker
 from .core.logging import RequestLoggingMiddleware, configure_logging
 from .db import Database
@@ -19,7 +22,15 @@ from .repository import Repository
 def create_app(settings: Settings | None = None, redis=None, route=None) -> FastAPI:
     configure_logging()
     settings = settings or Settings()
-    route = route if route is not None else build_route(settings)
+    if route is None:
+        route = build_route(settings)
+        for adapter in route:
+            if adapter.name in {"openai", "anthropic"}:
+                model = getattr(adapter, "model", "")
+                if f"{adapter.name}/{model}" not in settings.model_prices and not all(
+                    settings.price(adapter.name, model)
+                ):
+                    raise ValueError(f"Configure input and output prices for {adapter.name}")
     if not route:
         raise ValueError("Configure at least one provider in PROVIDER_ORDER")
     db = Database(settings.database_url)
@@ -33,6 +44,14 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
         await db.dispose()
 
     app = FastAPI(title="LLM Gateway", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(BodyLimitMiddleware, limit=settings.max_body_bytes)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.dashboard_origin],
+        allow_methods=["POST", "GET"],
+        allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["X-Request-ID", "Retry-After"],
+    )
     app.add_middleware(RequestLoggingMiddleware)
     app.state.settings = settings
     app.state.repo = Repository(db.session_factory)
@@ -55,7 +74,7 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
     async def health():
         return {"status": "ok", "providers": [a.name for a in app.state.route]}
 
-    @app.get("/metrics")
+    @app.get("/metrics", dependencies=[Depends(require_admin)])
     async def metrics_endpoint():
         # Restrict this route at the reverse proxy in production.
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

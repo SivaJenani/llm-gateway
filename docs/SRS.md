@@ -7,7 +7,7 @@ The gateway serves teams that want one authenticated chat endpoint and an ordere
 | F1 | Accept a nonempty list of role/content messages at POST /v1/chat/completions. Return assistant text, model, token usage and gateway routing metadata. | Happy-path and validation API tests |
 | F2 | Authenticate gateway keys, reject revoked keys and require an admin token for team, key and usage operations. Return each new raw key once. | Authentication and revocation API tests, key storage inspection |
 | F3 | Try configured providers in order. Bound attempts, honor numeric Retry-After up to 30 seconds, skip open circuits and stop on invalid upstream requests. | Fallback and circuit-breaker tests |
-| F4 | Enforce per-key requests per fixed minute and check recorded team spend since the start of the UTC month before dispatch. A completed request can take spend above budget. | Rate-limit and budget API tests |
+| F4 | Limit requests and token allowances per key and team each minute. Reserve projected spend within the UTC monthly budget before dispatch and settle reported usage on completion. | Rate-limit and budget API tests |
 | F5 | Record usage, estimated cost, fallback and routing latency. Expose aggregate usage and Prometheus metrics. Keep prompts, completions and raw keys out of usage records and application logs. | Usage assertions, schema and logging review |
 
 ## Service objectives

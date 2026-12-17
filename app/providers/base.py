@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import time
 from abc import ABC, abstractmethod
@@ -35,16 +36,28 @@ class ProviderAdapter(ABC):
     async def _post(self, url: str, headers: dict, body: dict, timeout: float) -> dict:
         try:
             async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout) as client:
-                r = await client.post(url, headers=headers, json=body)
+                async with client.stream(
+                    "POST", url, headers={**headers, "Accept-Encoding": "identity"}, json=body
+                ) as response:
+                    if response.status_code != 200:
+                        raise ProviderError(
+                            f"{self.name} returned {response.status_code}",
+                            response.status_code,
+                            retry_after_seconds(response.headers.get("retry-after")),
+                        )
+                    if response.headers.get("content-encoding", "identity").lower() != "identity":
+                        raise ProviderError("Unsupported provider response encoding", 502)
+                    payload = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=65536):
+                        if len(payload) + len(chunk) > 2 * 1024 * 1024:
+                            raise ProviderError("Provider response too large", 502)
+                        payload.extend(chunk)
         except (TimeoutError, httpx.TimeoutException) as e:
             raise ProviderError("Provider timed out", reason="timeout") from e
         except (httpx.NetworkError, httpx.RemoteProtocolError, httpx.ProxyError) as e:
             raise ProviderError(f"{self.name} network error: {type(e).__name__}", status=None)
-        if r.status_code != 200:
-            retry_after = retry_after_seconds(r.headers.get("retry-after"))
-            raise ProviderError(f"{self.name} returned {r.status_code}", r.status_code, retry_after)
         try:
-            data = r.json()
+            data = json.loads(payload)
             if not isinstance(data, dict):
                 raise ValueError
             return data

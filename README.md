@@ -17,6 +17,8 @@ See the [architecture](ARCHITECTURE.md), [requirements](docs/SRS.md), [API contr
 - Token, cost and latency tracking (Postgres), Prometheus metrics at `/metrics`
 - API keys stored as SHA-256 hashes; prompts and responses are never logged or stored
 
+See the [security controls and OWASP review](docs/SECURITY.md) for roles, limits and deployment settings.
+
 ## Quick start
 Set a nonempty `ADMIN_TOKEN` and at least one provider pair in `.env` before starting. For OpenAI, set `OPENAI_API_KEY` and `OPENAI_MODEL`. For the bundled local Ollama service, set `OLLAMA_BASE_URL=http://ollama:11434` and `OLLAMA_MODEL` to an installed model. Include the chosen provider in `PROVIDER_ORDER`. Invalid or incomplete provider settings stop startup.
 
@@ -81,7 +83,8 @@ The authenticated admin usage endpoint accepts team_id, start (inclusive) and en
 From the project root in the activated development environment:
 
 ```powershell
-docker compose --profile test up -d --wait postgres-test
+docker compose --profile test up -d --wait postgres-test redis-test
+$env:TEST_REDIS_URL = 'redis://127.0.0.1:56379/0'
 $env:TEST_DATABASE_URL = 'postgresql+asyncpg://gateway:gateway@127.0.0.1:55432/gateway_test'
 python -m pytest
 ```

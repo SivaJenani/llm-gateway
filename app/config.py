@@ -25,6 +25,30 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     admin_token: str = Field(min_length=1, repr=False)
 
+    audit_token: str | None = Field(default=None, repr=False)
+    dashboard_origin: str = "http://localhost:8000"
+    team_rpm_limit: PositiveInt = 600
+    team_tpm_limit: PositiveInt = 500000
+    max_body_bytes: PositiveInt = 131072
+    model_prices: dict[str, tuple[NonNegativeFloat, NonNegativeFloat]] = Field(default_factory=dict)
+
+    @field_validator("dashboard_origin")
+    @classmethod
+    def exact_origin(cls, value: str) -> str:
+        url = urlsplit(value)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or "*" in value
+            or url.username
+            or url.password
+            or url.path
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("DASHBOARD_ORIGIN must be an exact HTTP origin")
+        return value
+
     openai_api_key: str | None = Field(default=None, repr=False)
     openai_model: str = ""
     anthropic_api_key: str | None = Field(default=None, repr=False)
@@ -71,6 +95,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_provider_pairs(self) -> Self:
+        if self.admin_token in {"change-me", "change-me-to-a-long-random-string"}:
+            raise ValueError("Replace the example ADMIN_TOKEN before startup")
+        if self.audit_token == self.admin_token:
+            raise ValueError("Admin and audit credentials must differ")
         for provider, endpoint, model in (
             ("OpenAI", self.openai_api_key, self.openai_model),
             ("Anthropic", self.anthropic_api_key, self.anthropic_model),
@@ -80,7 +108,12 @@ class Settings(BaseSettings):
                 raise ValueError(f"Incomplete {provider} configuration")
         return self
 
-    def price(self, provider: str) -> tuple[float, float]:
+    def price(self, provider: str, model: str = "") -> tuple[float, float]:
+        override = self.model_prices.get(f"{provider}/{model}")
+        if override is not None:
+            return override
+        if provider == "ollama_backup":
+            provider = "ollama"
         return (
             getattr(self, f"{provider}_input_price", 0.0),
             getattr(self, f"{provider}_output_price", 0.0),

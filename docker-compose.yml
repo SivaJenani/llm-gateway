@@ -1,4 +1,8 @@
 services:
+  redis-test:
+    image: redis:7
+    profiles: [test]
+    ports: ["127.0.0.1:${TEST_REDIS_PORT:-56379}:6379"]
   postgres-test:
     image: postgres:16
     profiles: [test]
@@ -6,7 +10,7 @@ services:
       POSTGRES_USER: gateway
       POSTGRES_PASSWORD: gateway
       POSTGRES_DB: gateway_test
-    ports: ["127.0.0.1:55432:5432"]
+    ports: ["127.0.0.1:${TEST_POSTGRES_PORT:-55432}:5432"]
     tmpfs: [/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gateway -d gateway_test"]
@@ -18,7 +22,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://gateway:gateway@postgres:5432/gateway
       REDIS_URL: redis://redis:6379/0
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_started }

@@ -8,6 +8,7 @@ from ..core.auth import authenticate
 from ..core.errors import AllProvidersFailed, ProviderError
 from ..core.fallback import execute
 from ..core.rate_limit import check_rate_limit
+from ..repository import BudgetExceeded
 from .schemas import ChatCompletion, ChatRequest
 
 router = APIRouter()
@@ -17,15 +18,29 @@ router = APIRouter()
 async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenticate)):
     st = request.app.state
 
-    # 1. Rate limit
-    await check_rate_limit(st.redis, auth["key_id"], auth["rpm_limit"])
-
-    # 2. Budget
-    if await st.repo.budget_exhausted(auth["team_id"]):
+    # Reserve the input byte allowance, message framing, and requested output.
+    messages = [m.model_dump() for m in req.messages]
+    input_allowance = 16 + sum(
+        16 + len(m.role.encode()) + len(m.content.encode()) for m in req.messages
+    )
+    await check_rate_limit(st.redis, auth, st.settings, input_allowance + req.max_tokens)
+    prices = {
+        adapter.name: st.settings.price(adapter.name, getattr(adapter, "model", ""))
+        for adapter in st.route
+    }
+    allowed_rates = list(prices.values())
+    allowed_rates.extend(
+        rate for key, rate in st.settings.model_prices.items() if key.partition("/")[0] in prices
+    )
+    estimate = max(
+        (input_allowance * input_rate + req.max_tokens * output_rate) / 1_000_000
+        for input_rate, output_rate in allowed_rates
+    )
+    try:
+        reservation = await st.repo.reserve_budget(auth["team_id"], auth["key_id"], estimate)
+    except BudgetExceeded:
         raise HTTPException(402, "Monthly budget exhausted")
 
-    # 3. Route with retry + fallback
-    messages = [m.model_dump() for m in req.messages]
     started = time.perf_counter()
     try:
         result = await execute(
@@ -39,6 +54,7 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
     except (ProviderError, AllProvidersFailed) as e:
         latency_ms = int((time.perf_counter() - started) * 1000)
         await st.repo.log_usage(
+            reservation_id=reservation,
             team_id=auth["team_id"],
             api_key_id=auth["key_id"],
             status="failed",
@@ -52,12 +68,15 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
     # 4. Cost + logging
     latency_ms = int((time.perf_counter() - started) * 1000)
     provider = result["provider"]
-    in_price, out_price = st.settings.price(provider)
+    in_price, out_price = st.settings.model_prices.get(
+        f"{provider}/{result['model']}", prices[provider]
+    )
     cost = (
         result["prompt_tokens"] * in_price + result["completion_tokens"] * out_price
     ) / 1_000_000
 
     await st.repo.log_usage(
+        reservation_id=reservation,
         team_id=auth["team_id"],
         api_key_id=auth["key_id"],
         provider=provider,
