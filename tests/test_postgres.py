@@ -1,3 +1,4 @@
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -9,7 +10,7 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models import RoutingPolicy
-from app.repository import Repository
+from app.repository import BudgetExceeded, Repository
 from app.seed import seed_catalog
 
 
@@ -47,13 +48,20 @@ async def test_postgres_legacy_adoption_and_roundtrip(pg):
     await migrate(pg, command.upgrade, "0001_gateway")
     repo = Repository(async_sessionmaker(pg, expire_on_commit=False))
     team = await repo.create_team("existing-team", None)
-    key = await repo.issue_key(team.id, "a" * 64, "gw-test", 20)
-    await repo.log_usage(team_id=team.id, api_key_id=key.id, status="ok")
+    # Insert using the historical schema before key expiry and TPM fields existed.
+    async with pg.begin() as conn:
+        key_id = await conn.scalar(
+            text(
+                "INSERT INTO api_keys(team_id,key_hash,prefix,rpm_limit,is_active,created_at) VALUES (:team,:digest,'gw-test',20,true,now()) RETURNING id"
+            ),
+            {"team": team.id, "digest": "a" * 64},
+        )
+    await repo.log_usage(team_id=team.id, api_key_id=key_id, status="ok")
     async with pg.begin() as conn:
         await conn.execute(text("DROP TABLE alembic_version"))
     await migrate(pg, command.upgrade, "head")
-    await migrate(pg, command.downgrade, "0001_gateway")
     assert (await repo.active_key("a" * 64)).team_id == team.id
+    await migrate(pg, command.downgrade, "0001_gateway")
     assert (await repo.usage(team.id))[0]["requests"] == 1
     await migrate(pg, command.downgrade, "base")
     async with pg.connect() as conn:
@@ -94,3 +102,17 @@ async def test_postgres_seed_tenant_usage_and_revocation(pg):
         assert await repo.active_key(str(n) * 64) is None
     rows = await repo.usage(team.id, start, end)
     assert [(r["requests"], r["tokens"], r["fallback_served"]) for r in rows] == [(1, 2, 1)]
+
+
+async def test_concurrent_budget_reservations(pg):
+    await migrate(pg, command.upgrade, "head")
+    repo = Repository(async_sessionmaker(pg, expire_on_commit=False))
+    team = await repo.create_team("limited", 1.0)
+    key = await repo.issue_key(team.id, "a" * 64, "gw-test", 20)
+    results = await asyncio.gather(
+        *(repo.reserve_budget(team.id, key.id, 0.75) for _ in range(2)), return_exceptions=True
+    )
+    assert sum(isinstance(result, BudgetExceeded) for result in results) == 1
+    reservation = next(result for result in results if isinstance(result, int))
+    await repo.log_usage(reservation_id=reservation, status="failed")
+    assert await repo.reserve_budget(team.id, key.id, 0.75)

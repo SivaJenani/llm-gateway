@@ -63,9 +63,9 @@ async def test_rate_limit(make_client):
 
 
 async def test_budget_enforced(make_client):
-    # first call costs ~0.00005; budget of 0.00001 is exhausted afterwards
+    # First request fits the projected allowance. Its charge leaves too little for the next reservation.
     c, _ = await make_client([Fake("openai", ["ok"] * 5)])
-    _, headers = await provision(c, budget=0.00001)
+    _, headers = await provision(c, budget=0.00108)
     assert (await c.post("/v1/chat/completions", json=BODY, headers=headers)).status_code == 200
     assert (await c.post("/v1/chat/completions", json=BODY, headers=headers)).status_code == 402
 

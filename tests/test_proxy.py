@@ -98,6 +98,7 @@ async def test_total_deadline(respx_mock):
         (httpx.Response(429, headers={"retry-after": "3"}), 429, 3),
         (httpx.Response(400), 400, None),
         (httpx.Response(200, text="broken"), 502, None),
+        (httpx.Response(200, content=b" " * (2 * 1024 * 1024 + 1)), 502, None),
         (httpx.Response(200, json={"choices": []}), 502, None),
     ],
 )

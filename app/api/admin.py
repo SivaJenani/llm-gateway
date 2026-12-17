@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
@@ -9,12 +11,16 @@ router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)])
 
 class TeamIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    monthly_budget_usd: float | None = Field(default=None, ge=0)
+    monthly_budget_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class KeyIn(BaseModel):
     team_id: int
-    rpm_limit: int = Field(default=60, ge=1)
+    rpm_limit: int = Field(default=60, ge=1, le=2147483647)
+    tpm_limit: int = Field(default=100000, ge=1, le=2147483647)
+    expires_at: AwareDatetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc) + timedelta(days=90)
+    )
 
 
 @router.post("/teams", status_code=201)
@@ -27,14 +33,27 @@ async def create_team(body: TeamIn, request: Request):
 
 
 @router.post("/keys", status_code=201)
-async def create_key(body: KeyIn, request: Request):
+async def create_key(body: KeyIn, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     raw = generate_key()
     key = await request.app.state.repo.issue_key(
-        body.team_id, hash_key(raw), raw[:8], body.rpm_limit
+        body.team_id,
+        hash_key(raw),
+        raw[:8],
+        body.rpm_limit,
+        body.expires_at.astimezone(timezone.utc),
+        body.tpm_limit,
     )
     if key is None:
         raise HTTPException(404, "Team not found")
-    return {"id": key.id, "api_key": raw, "prefix": key.prefix, "rpm_limit": key.rpm_limit}
+    return {
+        "id": key.id,
+        "api_key": raw,
+        "prefix": key.prefix,
+        "rpm_limit": key.rpm_limit,
+        "tpm_limit": key.tpm_limit,
+        "expires_at": key.expires_at,
+    }
 
 
 @router.delete("/keys/{key_id}")
