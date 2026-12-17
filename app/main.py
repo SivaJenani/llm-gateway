@@ -13,6 +13,7 @@ from .core.circuit_breaker import Breaker
 from .core.logging import RequestLoggingMiddleware, configure_logging
 from .db import Database
 from .providers import build_route
+from .repository import Repository
 
 
 def create_app(settings: Settings | None = None, redis=None, route=None) -> FastAPI:
@@ -26,7 +27,7 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await db.create_all()
+        await db.migrate()
         yield
         await redis.aclose()
         await db.dispose()
@@ -34,6 +35,7 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
     app = FastAPI(title="LLM Gateway", version="1.0.0", lifespan=lifespan)
     app.add_middleware(RequestLoggingMiddleware)
     app.state.settings = settings
+    app.state.repo = Repository(db.session_factory)
     app.state.db = db
     app.state.redis = redis
     app.state.route = route

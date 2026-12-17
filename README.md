@@ -63,6 +63,34 @@ the saved Windows demo key. It sends one request through a temporary gateway wit
 unreachable primary endpoint, prints the backup reply and routing metadata, and removes
 the temporary container. Look for `ollama_backup` and `fallback_used=True`.
 
+## Database migrations and sample data
+
+Startup runs Alembic to head. Revision `0001_gateway` creates the original teams, api_keys
+and usage_logs tables or adopts a matching existing schema with its data intact.
+Revision `0002_catalog` adds providers, models, per-team routing policies and the
+usage_logs(team_id, created_at) index. PostgreSQL serializes migrations across workers.
+
+Run `docker compose exec gateway alembic current` to inspect the deployed revision.
+Run `docker compose exec gateway python -m app.seed` to seed the demo team and model
+catalog. Repeated runs preserve existing rows. Runtime routing still reads PROVIDER_ORDER.
+The authenticated admin usage endpoint accepts team_id, start (inclusive) and end
+(exclusive). Supply timestamps with UTC offsets.
+
+## PostgreSQL integration tests
+
+From the project root in the activated development environment:
+
+```powershell
+docker compose --profile test up -d --wait postgres-test
+$env:TEST_DATABASE_URL = 'postgresql+asyncpg://gateway:gateway@127.0.0.1:55432/gateway_test'
+python -m pytest
+```
+
+The integration fixture creates a unique schema per test. It exercises upgrades,
+legacy data adoption, downgrade to baseline and base, re-upgrade, tenant queries
+and seeding. CI provisions a PostgreSQL 16 service for every run. Downgrading to
+base deliberately removes the gateway tables in the target schema.
+
 ## Tests
 ```bash
 pytest
@@ -72,6 +100,5 @@ rate limiting, budgets, and end-to-end failover with mocked providers.
 
 ## Not included yet (next steps)
 - Streaming (SSE). Rule to follow: fall back only if no tokens were sent yet
-- Alembic migrations (tables are created on startup for now)
 - React dashboard, Grafana dashboards, OpenTelemetry tracing
 - Restrict `/metrics` and `/admin` at your reverse proxy before going public
