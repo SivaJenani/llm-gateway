@@ -57,9 +57,11 @@ Works with the OpenAI SDK: set `base_url="http://localhost:8000/v1"` and `api_ke
 `GET /admin/usage?team_id=`, `GET /admin/providers` (circuit state).
 
 ## Demo the failover
-Set `OPENAI_BASE_URL`-style breakage by using an invalid OpenAI model name or
-turning off the network for that provider, then call the gateway.
-The answer arrives from Anthropic with `"fallback_used": true`.
+With the local Compose stack running, an Ollama model installed, and an active gateway key,
+run `.\scripts\demo-failover.ps1` in PowerShell. The script reads `GATEWAY_API_KEY` or
+the saved Windows demo key. It sends one request through a temporary gateway with an
+unreachable primary endpoint, prints the backup reply and routing metadata, and removes
+the temporary container. Look for `ollama_backup` and `fallback_used=True`.
 
 ## Tests
 ```bash
