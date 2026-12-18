@@ -1,7 +1,8 @@
 "use strict";
 const el = id => document.getElementById(id);
 const history = [];
-let busy = false;
+let activeRequest = null;
+el("stop").onclick = () => activeRequest?.abort();
 let resume = false;
 let key = sessionStorage.getItem("gateway.chat.key") || "";
 
@@ -64,12 +65,45 @@ el("message").onkeydown = event => {
     el("composer").requestSubmit();
   }
 };
+async function readReply(response, onText) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error("The stream ended early.");
+      buffer += value;
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+        const frame = buffer.slice(0, boundary.index);
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        const data = frame.split(/\r?\n/)
+          .filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).trimStart()).join("\n");
+        if (!data) continue;
+        if (data === "[DONE]") return;
+        const chunk = JSON.parse(data);
+        if (chunk.error) throw new Error(chunk.error.message || "The provider interrupted the reply.");
+        const text = chunk.choices?.[0]?.delta?.content;
+        if (text) onText(text, chunk.model);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 el("composer").onsubmit = async event => {
   event.preventDefault();
   const content = el("message").value.trim();
-  if (busy || !content) return;
+  if (activeRequest || !content) return;
   if (!key) { openKey(true); return; }
-  busy = true;
+  const controller = new AbortController();
+  activeRequest = controller;
+  el("send").hidden = true;
+  el("stop").hidden = false;
+  el("thread").setAttribute("aria-busy", "true");
   el("send").disabled = el("reset").disabled = el("settings").disabled = true;
   el("message").readOnly = true;
   showConversation(true);
@@ -78,10 +112,12 @@ el("composer").onsubmit = async event => {
   el("status").textContent = "Waiting for a reply…";
   el("composer").scrollIntoView({block:"nearest"});
   const messages = [...history, {role:"user", content}];
+  let answer;
+  let reply = "";
   try {
     const res = await fetch("/v1/chat/completions", {
       method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer " + key},
-      body:JSON.stringify({messages})
+      signal:controller.signal, body:JSON.stringify({messages, stream:true})
     });
     if (res.status === 401) {
       sessionStorage.removeItem("gateway.chat.key"); key = "";
@@ -91,18 +127,36 @@ el("composer").onsubmit = async event => {
       const data = await res.json().catch(() => ({}));
       throw new Error(typeof data.detail === "string" ? data.detail : "The gateway could not complete this request.");
     }
-    const data = await res.json();
-    const reply = data.choices[0].message.content;
-    history.push({role:"user", content}, {role:"assistant", content:reply});
-    addTurn("assistant", reply, data.model);
+    await readReply(res, (text, model) => {
+      if (!answer) {
+        answer = addTurn("assistant", "", model || "Assistant");
+        el("status").textContent = "Receiving reply...";
+      }
+      answer.querySelector("p").append(text);
+      reply += text;
+    });
+    if (!answer) answer = addTurn("assistant", "", "Assistant");
     el("status").textContent = "";
   } catch (error) {
-    pending.remove();
-    el("message").value = content;
-    showConversation(history.length > 0);
-    el("status").textContent = error instanceof TypeError ? "Could not reach the gateway. Try again." : error.message;
+    const stopped = controller.signal.aborted;
+    const message = stopped ? "Reply stopped." : error.message;
+    if (answer) {
+      const note = document.createElement("small");
+      note.textContent = stopped ? message : "Reply interrupted.";
+      answer.append(note);
+    } else {
+      pending.remove();
+      el("message").value = content;
+      showConversation(history.length > 0);
+    }
+    el("status").textContent = error instanceof TypeError && !stopped
+      ? "Connection lost. Try again." : message;
   } finally {
-    busy = false;
+    if (answer) history.push({role:"user", content}, {role:"assistant", content:reply});
+    activeRequest = null;
+    el("thread").setAttribute("aria-busy", "false");
+    el("stop").hidden = true;
+    el("send").hidden = false;
     el("message").readOnly = false;
     el("send").disabled = el("reset").disabled = el("settings").disabled = false;
     el("message").focus();
