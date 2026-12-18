@@ -1,6 +1,6 @@
 # Gateway requirements
 
-The gateway serves teams that want one authenticated chat endpoint and an ordered choice of model providers. Administrators manage credentials, capacity and budgets. The first release covers non-streaming text chat.
+The gateway serves teams that want one authenticated chat endpoint and an ordered choice of model providers. Administrators manage credentials, capacity and budgets. The endpoint supports both ordinary and streaming text chat.
 
 | ID | Functional requirement | Acceptance evidence |
 | --- | --- | --- |

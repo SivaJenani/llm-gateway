@@ -60,6 +60,7 @@ class UsageLog(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     fallback_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    usage_estimated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     fallback_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
@@ -86,3 +87,5 @@ class RoutingPolicy(Base):
     team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), primary_key=True)
     priority: Mapped[int] = mapped_column(primary_key=True)
     model_id: Mapped[int] = mapped_column(ForeignKey("models.id"))
+    strategy: Mapped[str] = mapped_column(String(16), server_default="priority")
+    weight: Mapped[int] = mapped_column(Integer, server_default="1")

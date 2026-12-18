@@ -25,18 +25,22 @@ class _Completion(BaseModel):
 
 
 class OpenAIAdapter(ProviderAdapter):
+    protocol = "openai"
     name = "openai"
 
     def __init__(self, api_key: str, model: str, base_url: str = "https://api.openai.com/v1"):
         self.api_key, self.model, self.base_url = api_key, model, base_url
 
-    async def complete(self, messages: list[dict], max_tokens: int, timeout: float) -> dict:
-        d = await self._post(
+    def request_parts(self, messages, max_tokens):
+        return (
             f"{self.base_url}/chat/completions",
             {"Authorization": f"Bearer {self.api_key}"},
             {"model": self.model, "messages": messages, "max_tokens": max_tokens},
-            timeout,
         )
+
+    async def complete(self, messages: list[dict], max_tokens: int, timeout: float) -> dict:
+        url, headers, body = self.request_parts(messages, max_tokens)
+        d = await self._post(url, headers, body, timeout)
         try:
             reply = _Completion.model_validate(d)
         except ValidationError:

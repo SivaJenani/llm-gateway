@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Integer, cast, func, or_, select, update
+from sqlalchemy import Integer, cast, delete, func, or_, select, update
 
-from .models import ApiKey, Team, UsageLog
+from .models import ApiKey, Model, Provider, RoutingPolicy, Team, UsageLog
 
 
 class BudgetExceeded(Exception):
@@ -141,3 +141,63 @@ class Repository:
                 }
                 for provider, count, tokens, cost, latency, fallback in (await s.execute(q)).all()
             ]
+
+    async def routing_policy(self, team_id):
+        async with self.sessions() as s:
+            query = (
+                select(
+                    Provider.name.label("provider"),
+                    Model.name.label("model"),
+                    RoutingPolicy.strategy,
+                    RoutingPolicy.weight,
+                )
+                .select_from(RoutingPolicy)
+                .join(Model)
+                .join(Provider)
+                .where(RoutingPolicy.team_id == team_id)
+                .order_by(RoutingPolicy.priority)
+            )
+            return (await s.execute(query)).all()
+
+    async def recent_latencies(self, team_id):
+        async with self.sessions() as s:
+            sample = (
+                select(UsageLog.provider, UsageLog.model, UsageLog.latency_ms)
+                .where(UsageLog.team_id == team_id, UsageLog.status == "ok")
+                .order_by(UsageLog.created_at.desc())
+                .limit(200)
+                .subquery()
+            )
+            rows = await s.execute(
+                select(sample.c.provider, sample.c.model, func.avg(sample.c.latency_ms)).group_by(
+                    sample.c.provider, sample.c.model
+                )
+            )
+            return {(provider, model): float(ms) for provider, model, ms in rows}
+
+    async def replace_policy(self, team_id, strategy, entries):
+        from sqlalchemy.dialects.postgresql import insert
+
+        async with self.sessions.begin() as s:
+            if await s.scalar(select(Team.id).where(Team.id == team_id).with_for_update()) is None:
+                return False
+            await s.execute(delete(RoutingPolicy).where(RoutingPolicy.team_id == team_id))
+            for priority, (provider, model, weight) in enumerate(entries):
+                await s.execute(insert(Provider).values(name=provider).on_conflict_do_nothing())
+                pid = await s.scalar(select(Provider.id).where(Provider.name == provider))
+                await s.execute(
+                    insert(Model).values(provider_id=pid, name=model).on_conflict_do_nothing()
+                )
+                mid = await s.scalar(
+                    select(Model.id).where(Model.provider_id == pid, Model.name == model)
+                )
+                s.add(
+                    RoutingPolicy(
+                        team_id=team_id,
+                        priority=priority,
+                        model_id=mid,
+                        strategy=strategy,
+                        weight=weight,
+                    )
+                )
+            return True

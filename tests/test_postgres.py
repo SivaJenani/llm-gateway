@@ -56,7 +56,13 @@ async def test_postgres_legacy_adoption_and_roundtrip(pg):
             ),
             {"team": team.id, "digest": "a" * 64},
         )
-    await repo.log_usage(team_id=team.id, api_key_id=key_id, status="ok")
+    async with pg.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO usage_logs(team_id,api_key_id,status,prompt_tokens,completion_tokens,cost_usd,latency_ms,fallback_used,created_at) VALUES(:team,:key,'ok',0,0,0,0,false,now())"
+            ),
+            {"team": team.id, "key": key_id},
+        )
     async with pg.begin() as conn:
         await conn.execute(text("DROP TABLE alembic_version"))
     await migrate(pg, command.upgrade, "head")
@@ -116,3 +122,19 @@ async def test_concurrent_budget_reservations(pg):
     reservation = next(result for result in results if isinstance(result, int))
     await repo.log_usage(reservation_id=reservation, status="failed")
     assert await repo.reserve_budget(team.id, key.id, 0.75)
+
+
+async def test_team_policy_replacement_postgres(pg):
+    await migrate(pg, command.upgrade, "head")
+    repo = Repository(async_sessionmaker(pg, expire_on_commit=False))
+    team = await repo.create_team("policy-test", None)
+    entries = [("openai", "model-a", 1), ("ollama", "model-b", 3)]
+    assert await repo.replace_policy(team.id, "weighted", entries)
+    assert [(r.provider, r.weight) for r in await repo.routing_policy(team.id)] == [
+        ("openai", 1),
+        ("ollama", 3),
+    ]
+    assert await repo.replace_policy(team.id, "latency", entries[::-1])
+    assert [r.strategy for r in await repo.routing_policy(team.id)] == ["latency", "latency"]
+    assert await repo.replace_policy(team.id, "priority", [])
+    assert not await repo.routing_policy(team.id)

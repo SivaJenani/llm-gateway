@@ -1,3 +1,4 @@
+import asyncio
 import time
 import uuid
 
@@ -8,13 +9,41 @@ from ..core.auth import authenticate
 from ..core.errors import AllProvidersFailed, ProviderError
 from ..core.fallback import execute
 from ..core.rate_limit import check_rate_limit
+from ..core.routing import select_route
 from ..repository import BudgetExceeded
 from .schemas import ChatCompletion, ChatRequest
+from .streaming import ChatStream
 
 router = APIRouter()
 
 
-@router.post("/v1/chat/completions", response_model=ChatCompletion)
+class ClientDisconnected(Exception):
+    pass
+
+
+async def with_disconnect(request, operation):
+    async def wait_for_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    upstream = asyncio.create_task(operation)
+    listener = asyncio.create_task(wait_for_disconnect())
+    try:
+        done, _ = await asyncio.wait((upstream, listener), return_when=asyncio.FIRST_COMPLETED)
+        if upstream in done:
+            return await upstream
+        raise ClientDisconnected
+    finally:
+        for task in (listener, upstream):
+            task.cancel()
+        await asyncio.gather(listener, upstream, return_exceptions=True)
+
+
+@router.post(
+    "/v1/chat/completions",
+    response_model=ChatCompletion,
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
 async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenticate)):
     st = request.app.state
 
@@ -24,9 +53,10 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
         16 + len(m.role.encode()) + len(m.content.encode()) for m in req.messages
     )
     await check_rate_limit(st.redis, auth, st.settings, input_allowance + req.max_tokens)
+    route = await select_route(st, auth["team_id"], input_allowance, req.max_tokens)
     prices = {
         adapter.name: st.settings.price(adapter.name, getattr(adapter, "model", ""))
-        for adapter in st.route
+        for adapter in route
     }
     allowed_rates = list(prices.values())
     allowed_rates.extend(
@@ -41,16 +71,31 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
     except BudgetExceeded:
         raise HTTPException(402, "Monthly budget exhausted")
 
+    if req.stream:
+        return ChatStream(st, route, req, auth, prices, reservation, input_allowance)
+
     started = time.perf_counter()
     try:
-        result = await execute(
-            st.route,
-            messages,
-            req.max_tokens,
-            timeout=st.settings.request_timeout,
-            attempts=st.settings.max_attempts,
-            breaker=st.breaker,
+        result = await with_disconnect(
+            request,
+            execute(
+                route,
+                messages,
+                req.max_tokens,
+                timeout=st.settings.request_timeout,
+                attempts=st.settings.max_attempts,
+                breaker=st.breaker,
+            ),
         )
+    except ClientDisconnected:
+        await st.repo.log_usage(
+            reservation_id=reservation,
+            team_id=auth["team_id"],
+            api_key_id=auth["key_id"],
+            status="cancelled",
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        raise HTTPException(499, "Client disconnected")
     except (ProviderError, AllProvidersFailed) as e:
         latency_ms = int((time.perf_counter() - started) * 1000)
         await st.repo.log_usage(

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel, Field
@@ -81,3 +82,25 @@ async def providers(request: Request):
     return [
         {"provider": a.name, "circuit_open": await st.breaker.is_open(a.name)} for a in st.route
     ]
+
+
+class RouteEntry(BaseModel):
+    provider: str
+    weight: int = Field(default=1, ge=1, le=10000)
+
+
+class RoutePolicy(BaseModel):
+    strategy: Literal["priority", "cost", "latency", "weighted"] = "priority"
+    providers: list[RouteEntry] = Field(max_length=32)
+
+
+@router.put("/teams/{team_id}/routing-policy")
+async def replace_policy(team_id: int, body: RoutePolicy, request: Request):
+    active = {adapter.name: getattr(adapter, "model", "") for adapter in request.app.state.route}
+    names = [entry.provider for entry in body.providers]
+    if len(set(names)) != len(names) or any(name not in active for name in names):
+        raise HTTPException(422, "Choose distinct configured providers")
+    entries = [(entry.provider, active[entry.provider], entry.weight) for entry in body.providers]
+    if not await request.app.state.repo.replace_policy(team_id, body.strategy, entries):
+        raise HTTPException(404, "Team not found")
+    return body
