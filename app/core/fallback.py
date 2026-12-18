@@ -14,7 +14,9 @@ def backoff(attempt: int, retry_after: float | None) -> float:
     return min(8.0, 0.5 * 2 ** min(attempt, 4)) * random.uniform(0.5, 1.5)
 
 
-async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, breaker=None) -> dict:
+async def execute(
+    adapters, messages, max_tokens, timeout=30.0, attempts=2, breaker=None, invoke=None
+) -> dict:
     """Try each provider in order. Retry only retryable errors, then fall back.
 
     Client errors (400/422) are raised immediately: they would fail everywhere.
@@ -33,7 +35,9 @@ async def execute(adapters, messages, max_tokens, timeout=30.0, attempts=2, brea
                 break
             total_attempts += 1
             try:
-                result = await adapter.complete(messages, max_tokens, timeout)
+                result = await (
+                    invoke(adapter) if invoke else adapter.complete(messages, max_tokens, timeout)
+                )
             except ProviderError as e:
                 last = e
                 failure_reason = f"{adapter.name}:{e.reason}"

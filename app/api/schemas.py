@@ -8,12 +8,18 @@ class Message(BaseModel):
     content: str
 
 
+class StreamOptions(BaseModel):
+    include_usage: bool = False
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
     model: str | None = Field(
         default=None,
         description="Accepted for SDK compatibility. The gateway selects the configured model.",
     )
+    stream: bool = False
+    stream_options: StreamOptions | None = None
     messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(default=512, ge=1, le=8192)
 

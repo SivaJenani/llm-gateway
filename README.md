@@ -8,7 +8,8 @@ next provider. The calling app never changes its API integration.
 See the [architecture](ARCHITECTURE.md), [requirements](docs/SRS.md), [API contract](docs/API.md) and [development workflow](docs/ENGINEERING.md).
 
 - Unified `POST /v1/chat/completions` (OpenAI-compatible request and response)
-- Ordered fallback routing (`PROVIDER_ORDER`)
+- SSE text streaming with fallback before the first emitted token
+- Per-team priority, cost, latency or weighted routing
 - Timeouts, retries with exponential backoff + jitter, `Retry-After` honored
 - Retries only 429/500/502/503/504/529 and network errors; never 400/422
 - 401/403/404 from a provider (bad key) skip to the next provider without retrying
@@ -74,7 +75,7 @@ usage_logs(team_id, created_at) index. PostgreSQL serializes migrations across w
 
 Run `docker compose exec gateway alembic current` to inspect the deployed revision.
 Run `docker compose exec gateway python -m app.seed` to seed the demo team and model
-catalog. Repeated runs preserve existing rows. Runtime routing still reads PROVIDER_ORDER.
+catalog. Repeated runs preserve existing rows. Teams without a saved policy use PROVIDER_ORDER. See [streaming and routing](docs/API.md).
 The authenticated admin usage endpoint accepts team_id, start (inclusive) and end
 (exclusive). Supply timestamps with UTC offsets.
 
@@ -102,6 +103,5 @@ Covers retry rules, fallback order, retry-after, circuit breaker, auth,
 rate limiting, budgets, and end-to-end failover with mocked providers.
 
 ## Not included yet (next steps)
-- Streaming (SSE). Rule to follow: fall back only if no tokens were sent yet
 - React dashboard, Grafana dashboards, OpenTelemetry tracing
 - Restrict `/metrics` and `/admin` at your reverse proxy before going public

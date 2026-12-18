@@ -17,13 +17,14 @@ class _Reply(BaseModel):
 
 
 class OllamaAdapter(ProviderAdapter):
+    protocol = "ollama"
     name = "ollama"
 
     def __init__(self, base_url: str, model: str):
         self.base_url, self.model = base_url.rstrip("/"), model
 
-    async def complete(self, messages, max_tokens, timeout):
-        d = await self._post(
+    def request_parts(self, messages, max_tokens):
+        return (
             f"{self.base_url}/api/chat",
             {},
             {
@@ -32,8 +33,11 @@ class OllamaAdapter(ProviderAdapter):
                 "stream": False,
                 "options": {"num_predict": max_tokens},
             },
-            timeout,
         )
+
+    async def complete(self, messages, max_tokens, timeout):
+        url, headers, body = self.request_parts(messages, max_tokens)
+        d = await self._post(url, headers, body, timeout)
         try:
             reply = _Reply.model_validate(d)
         except ValidationError:
