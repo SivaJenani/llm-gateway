@@ -5,7 +5,7 @@
 <main>
 <section id="intro"><div class="star" aria-hidden="true">✦</div><h1>What’s on your mind?</h1><div class="suggestions"><button data-prompt="Explain Docker using a simple example.">Explain Docker</button><button data-prompt="Write a Python function that checks whether a number is even.">Write a Python function</button></div></section>
 <section id="thread" role="log" aria-label="Conversation" aria-live="polite"></section>
-<form id="composer"><textarea id="message" aria-label="Message" placeholder="Message the gateway…" required></textarea><div class="bar"><small id="hint">Ctrl + Enter to send</small><button class="primary" id="send">Send</button></div></form>
+<form id="composer"><textarea id="message" aria-label="Message" placeholder="Message the gateway…" required></textarea><div class="bar"><small id="hint">Ctrl + Enter to send</small><button class="primary" id="send">Send</button><button type="button" class="primary" id="stop" hidden>Stop</button></div></form>
 <p id="status" role="status"></p>
 </main>
 <dialog id="key-dialog" aria-labelledby="key-title"><form id="key-form"><h2 id="key-title">Gateway key</h2><label for="key">Enter your gateway API key for this tab.</label><input type="password" id="key" placeholder="gw-…" required autocomplete="off" spellcheck="false"><div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary">Use key</button></div></form></dialog>
