@@ -157,3 +157,19 @@ async def test_team_policy_replacement_postgres(pg):
     assert (await repo.key_with_policy("b" * 64))["policy"] == []
     await repo.revoke_key(key.id)
     assert await repo.key_with_policy("b" * 64) is None
+
+
+async def test_personal_dashboard_postgres(pg):
+    await migrate(pg, command.upgrade, "head")
+    repo = Repository(async_sessionmaker(pg, expire_on_commit=False))
+    team = await repo.register("alice", "test-hash", 1.0)
+    key = await repo.issue_key(team, "d" * 64, "gw-demo", 60)
+    reservation = await repo.reserve_budget(team, key.id, 0.75)
+    pending = await repo.dashboard(team)
+    assert pending["requests"] == 0 and pending["reserved"] == 0.75
+    await repo.log_usage(reservation_id=reservation, status="ok", cost_usd=0.5, prompt_tokens=8)
+    summary = await repo.dashboard(team)
+    assert summary["tokens"] == 8 and summary["spent"] == 0.5
+    assert summary["reserved"] == 0
+    assert summary["keys"][0]["prefix"] == "gw-demo"
+    assert "key_hash" not in summary["keys"][0]

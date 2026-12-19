@@ -1,8 +1,9 @@
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import Integer, cast, delete, func, insert, literal, or_, select, update
 
-from .models import ApiKey, Model, Provider, RoutingPolicy, Team, UsageLog
+from .models import Account, ApiKey, Model, Provider, RoutingPolicy, Team, UsageLog
 
 
 class BudgetExceeded(Exception):
@@ -37,13 +38,92 @@ class Repository:
             s.add(key)
         return key
 
-    async def revoke_key(self, key_id):
+    async def revoke_key(self, key_id, team_id=None):
         async with self.sessions.begin() as s:
             key = await s.get(ApiKey, key_id)
-            if key is None:
+            if key is None or (team_id is not None and key.team_id != team_id):
                 return False
             key.is_active = False
         return True
+
+    async def register(self, username, password_hash, budget):
+        async with self.sessions.begin() as session:
+            team = Team(name="personal-" + uuid4().hex, monthly_budget_usd=budget)
+            session.add(team)
+            await session.flush()
+            session.add(Account(team_id=team.id, username=username, password_hash=password_hash))
+            return team.id
+
+    async def account(self, username):
+        async with self.sessions() as session:
+            return await session.scalar(select(Account).where(Account.username == username))
+
+    async def change_expiry(self, team_id, key_id, expires_at):
+        async with self.sessions.begin() as session:
+            return await session.scalar(
+                update(ApiKey)
+                .where(
+                    ApiKey.team_id == team_id,
+                    ApiKey.id == key_id,
+                    ApiKey.is_active.is_(True),
+                    or_(
+                        ApiKey.expires_at.is_(None), ApiKey.expires_at > datetime.now(timezone.utc)
+                    ),
+                )
+                .values(expires_at=expires_at)
+                .returning(ApiKey.id)
+            )
+
+    async def dashboard(self, team_id):
+        now = datetime.now(timezone.utc)
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        settled = UsageLog.status != "pending"
+        async with self.sessions() as session:
+            username, budget = (
+                await session.execute(
+                    select(Account.username, Team.monthly_budget_usd)
+                    .join(Team)
+                    .where(Account.team_id == team_id)
+                )
+            ).one()
+            requests, tokens, spent, reserved = (
+                await session.execute(
+                    select(
+                        func.count().filter(settled),
+                        func.sum(UsageLog.prompt_tokens + UsageLog.completion_tokens).filter(
+                            settled
+                        ),
+                        func.sum(UsageLog.cost_usd).filter(settled),
+                        func.sum(UsageLog.cost_usd).filter(~settled),
+                    ).where(UsageLog.team_id == team_id, UsageLog.created_at >= start)
+                )
+            ).one()
+            keys = (
+                (
+                    await session.execute(
+                        select(
+                            ApiKey.id,
+                            ApiKey.prefix,
+                            ApiKey.created_at,
+                            ApiKey.expires_at,
+                            ApiKey.is_active,
+                        )
+                        .where(ApiKey.team_id == team_id)
+                        .order_by(ApiKey.id.desc())
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return {
+            "username": username,
+            "requests": requests,
+            "tokens": tokens or 0,
+            "spent": spent or 0,
+            "budget": budget,
+            "reserved": reserved or 0,
+            "keys": keys,
+        }
 
     @staticmethod
     def _active_key_query(digest):

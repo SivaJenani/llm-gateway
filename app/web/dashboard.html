@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dashboard · Gateway Chat</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/chat-assets/chat.css">
+  <link rel="stylesheet" href="/chat-assets/dashboard.css">
+  <script defer src="/chat-assets/dashboard.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><span class="mountain" aria-hidden="true"></span>Gateway Chat</a>
+  <nav><a href="/"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H9l-6 4V6Q3 4 4 4Z"/></svg>Chat</a><button class="link" id="logout" hidden>Sign out</button></nav>
+</header>
+<main>
+  <form id="access" hidden>
+    <h1 id="title">Sign in</h1>
+    <div class="panel">
+    <label>Username<input placeholder="Enter your username" id="username" autocomplete="username" required pattern="[A-Za-z0-9_.\-]{3,40}" title="3–40 letters, numbers, dots, underscores or hyphens"></label>
+    <label>Password<input placeholder="Enter your password" id="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label>
+    <small id="rules" hidden>Use 12–128 characters for your password.</small>
+    <button id="submit" class="primary">Sign in</button>
+    <div class="alternate"><span id="question">New to Gateway Chat?</span> <button class="link" type="button" id="switch">Create account</button></div>
+    </div>
+  </form>
+  <p id="notice" role="status">Loading dashboard…</p>
+  <section id="overview" hidden>
+    <h1>Usage <em>dashboard</em></h1>
+    <p id="identity"></p>
+    <div class="heading"><h2>Monthly usage</h2><button class="link" id="refresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 16-1l1 2M3 14l1 2a8.5 8.5 0 0 0 16-1"/></svg>Refresh</button></div>
+    <dl>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20V12M10 20V4M16 20V8M22 20V15"/></svg>Requests</dt><dd id="requests"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Tokens</dt><dd id="tokens"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v20M18 6H9a4 4 0 0 0 0 8h6a3 3 0 0 1 0 6H5"/></svg>Spend</dt><dd id="spent"></dd></div>
+      <div><dt><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16v13H4q-2 0-2-2V6q0-2 2-2h13v3m3 5h-6v4h6"/></svg>Remaining budget</dt><dd id="remaining"></dd></div>
+    </dl>
+    <small id="period"></small>
+    <div class="heading"><h2>API keys</h2><button class="primary" id="generate"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 12a5 5 0 1 0-2-2L3 19v3h4v-3h3v-3z M16 7h.1"/></svg>Generate key</button></div>
+    <div class="sheet">
+      <p id="empty">Generate your first key to use Gateway Chat.</p>
+      <table hidden>
+        <thead><tr><th>Key prefix</th><th>Status</th><th>Created</th><th>Expires</th><th>Actions</th></tr></thead>
+        <tbody id="keys"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<dialog id="editor" aria-labelledby="action">
+  <form id="change">
+    <h2 id="action"></h2>
+    <p id="warning" hidden>Requests using this key will stop working. Revocation is permanent.</p>
+    <label id="lifetime">Days from now (1–365)<input id="days" type="number" min="1" max="365" required value="90"></label>
+    <p id="error" role="alert"></p>
+    <div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary" id="confirm">Generate key</button></div>
+  </form>
+  <section id="result" hidden>
+    <h2 id="result-title">Save your API key</h2>
+    <p>Copy this key now. You can only see it once.</p>
+    <input id="raw" aria-label="New API key" readonly>
+    <div class="actions"><button id="done">Done</button><button class="primary" id="copy">Copy key</button></div>
+  </section>
+</dialog>
+</body>
+</html>

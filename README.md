@@ -36,6 +36,14 @@ pip install -r requirements.txt
 uvicorn app.main:create_app --factory --reload
 ```
 
+## Self-service dashboard
+
+Set `SIGNUP_BUDGET_USD=1` in `.env` before starting to enable registration with a $1 monthly budget per new account. Leaving this setting unset disables new registrations. Each signup creates a separate team, so anyone with access to the registration page can create a new budget. Existing teams and demo keys stay separate.
+
+Open [Dashboard](http://localhost:8000/dashboard), create an account and choose **Generate key**. Copy the key when it appears, then open **Chat** and paste it into **Gateway key**. Keys default to 90 days. Edit expiry sets a new lifetime of 1–365 days from now for active keys. Revocation is permanent.
+
+Refresh the dashboard to see this UTC month's requests, tokens and spend. Remaining budget includes pending reservations. Dashboard sessions expire after eight hours.
+
 ## Use it
 ```bash
 # 1. create a team with a $10 monthly budget

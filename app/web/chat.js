@@ -58,7 +58,7 @@ el("reset").onclick = () => {
   showConversation(false);
   el("message").focus();
 };
-if (/Mac|iPhone|iPad/.test(navigator.platform)) el("hint").textContent = "⌘ + Enter to send";
+if (/Mac|iPhone|iPad/.test(navigator.platform)) el("modifier").textContent = "⌘";
 el("message").onkeydown = event => {
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
     event.preventDefault();

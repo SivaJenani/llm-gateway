@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.asyncio import Redis
 
-from .api import admin, chat
+from .api import admin, chat, dashboard
 from .config import Settings
 from .core.auth import require_admin
 from .core.body_limit import BodyLimitMiddleware
@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
 
     app.include_router(chat.router)
     app.include_router(admin.router)
+    app.include_router(dashboard.router)
 
     web_dir = Path(__file__).with_name("web")
     app.mount("/chat-assets", StaticFiles(directory=web_dir), name="chat-assets")
@@ -80,6 +81,16 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
     @app.get("/health")
     async def health():
         return {"status": "ok", "providers": [a.name for a in app.state.route]}
+
+    @app.get("/dashboard", include_in_schema=False)
+    async def dashboard_page() -> FileResponse:
+        return FileResponse(
+            web_dir / "dashboard.html",
+            headers={
+                "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.get("/metrics", dependencies=[Depends(require_admin)])
     async def metrics_endpoint():

@@ -1,12 +1,51 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fbf7ef"><title>Gateway Chat</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/chat-assets/chat.css"><script defer src="/chat-assets/chat.js"></script></head>
-<body>
-<header><span class="brand"><span aria-hidden="true">✦</span> Gateway Chat</span><nav><button id="reset" hidden>New chat</button><button id="settings">Gateway key</button></nav></header>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fff9f1">
+  <title>Gateway Chat</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/chat-assets/chat.css">
+  <script defer src="/chat-assets/chat.js"></script>
+</head>
+<body class="chat">
+<header>
+  <a class="brand" href="/"><span class="mountain" aria-hidden="true"></span>Gateway Chat</a>
+  <nav>
+    <a href="/dashboard"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20V12M10 20V4M16 20V8M22 20V15"/></svg>Dashboard</a>
+    <button id="reset" hidden>New chat</button>
+    <button id="settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 12a5 5 0 1 0-2-2L3 19v3h4v-3h3v-3z M16 7h.1"/></svg>Gateway key</button>
+  </nav>
+</header>
 <main>
-<section id="intro"><div class="star" aria-hidden="true">✦</div><h1>What’s on your mind?</h1><div class="suggestions"><button data-prompt="Explain Docker using a simple example.">Explain Docker</button><button data-prompt="Write a Python function that checks whether a number is even.">Write a Python function</button></div></section>
-<section id="thread" role="log" aria-label="Conversation" aria-live="polite"></section>
-<form id="composer"><textarea id="message" aria-label="Message" placeholder="Message the gateway…" required></textarea><div class="bar"><small id="hint">Ctrl + Enter to send</small><button class="primary" id="send">Send</button><button type="button" class="primary" id="stop" hidden>Stop</button></div></form>
-<p id="status" role="status"></p>
+  <h1 id="intro">What’s on your <em>mind?</em></h1>
+  <section id="thread" role="log" aria-label="Conversation" aria-live="polite"></section>
+  <form id="composer">
+    <textarea id="message" aria-label="Message" placeholder="Message the gateway…" required></textarea>
+    <div class="bar">
+      <small id="hint"><kbd id="modifier">Ctrl</kbd> + <kbd>Enter</kbd> to send</small>
+      <button class="primary" id="send">Send <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+      <button type="button" class="primary" id="stop" hidden>Stop</button>
+    </div>
+  </form>
+  <div class="suggestions">
+    <button data-prompt="Explain Docker using a simple example."><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>Explain Docker</button>
+    <button data-prompt="Write a Python function that checks whether a number is even."><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10 0 5-5-5-5m-3-3-4 16"/></svg>Write a Python function</button>
+  </div>
+  <p id="status" role="status"></p>
 </main>
-<dialog id="key-dialog" aria-labelledby="key-title"><form id="key-form"><h2 id="key-title">Gateway key</h2><label for="key">Enter your gateway API key for this tab.</label><input type="password" id="key" placeholder="gw-…" required autocomplete="off" spellcheck="false"><div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary">Use key</button></div></form></dialog>
-</body></html>
+<dialog id="key-dialog" aria-labelledby="key-title">
+  <form id="key-form">
+    <h2 id="key-title">Gateway key</h2>
+    <label for="key">Enter your gateway API key for this tab.</label>
+    <input type="password" id="key" placeholder="gw-…" required autocomplete="off" spellcheck="false">
+    <div class="actions">
+      <a href="/dashboard">Get a key</a>
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary">Use key</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>
