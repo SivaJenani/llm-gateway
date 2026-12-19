@@ -36,6 +36,24 @@ pip install -r requirements.txt
 uvicorn app.main:create_app --factory --reload
 ```
 
+## Observability
+
+Set `METRICS_TOKEN` in the ignored `.env` to a dedicated random value, for example the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Start the monitoring overlay from the repository root.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.monitor.yml up -d --build
+```
+
+Open [Grafana overview](http://localhost:3000/d/gateway-overview/gateway-overview) for provider circuits, firing alerts, chat status codes, errors, routing latency and fallbacks. [Usage and budgets](http://localhost:3000/d/gateway-usage/gateway-usage) shows token rates, cost and team budgets. Both refresh every five seconds. Grafana allows anonymous viewing on localhost. [Prometheus](http://localhost:9090/alerts) evaluates the rules. External notifications require a separate alert receiver.
+
+In [Jaeger](http://localhost:16686), select `llm-gateway` and search for a chat request. Each outbound call has a separate `provider.attempt` span with provider, model, attempt number within the provider and fallback reason. The parent carries the response's `X-Request-ID` as `request_id`. Traces are stored in memory. Outside Compose, enable export with `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` pointing to the OTLP HTTP traces URL.
+
+* `GET /health` checks liveness. `GET /ready` checks Redis and PostgreSQL concurrently with a two-second timeout and returns 503 on failure.
+* `GET /metrics` accepts the dedicated bearer token or existing admin/audit authentication. Budget ratios include pending reservations for teams with a positive monthly limit and usage this month.
+* Server errors above 5% of chat HTTP responses and fallbacks above 20% of successful completions use two-minute windows. Both require ten seconds above threshold. A circuit open for five seconds triggers ProviderDown. The budget warning fires at 90% for ten seconds. Failed scrapes alert after fifteen seconds.
+
+Run `python scripts/observability_drill.py` with the project dependencies installed. This creates an isolated Compose project, stops a local primary and then its backup, verifies traces and all four alerts through the monitoring APIs, and checks recovery. Watch [the temporary dashboard](http://localhost:13061/d/gateway-overview/gateway-overview) during the drill. The script removes its own containers and volumes on exit.
+
 ## Self-service dashboard
 
 Set `SIGNUP_BUDGET_USD=1` in `.env` before starting to enable registration with a $1 monthly budget per new account. Leaving this setting unset disables new registrations. Each signup creates a separate team, so anyone with access to the registration page can create a new budget. Existing teams and demo keys stay separate.

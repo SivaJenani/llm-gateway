@@ -177,6 +177,17 @@ class Repository:
             )
             return spend >= budget
 
+    async def budget_ratios(self):
+        start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        async with self.sessions() as session:
+            rows = await session.execute(
+                select(Team.id, func.sum(UsageLog.cost_usd) / Team.monthly_budget_usd)
+                .join(UsageLog, UsageLog.team_id == Team.id)
+                .where(Team.monthly_budget_usd > 0, UsageLog.created_at >= start)
+                .group_by(Team.id, Team.monthly_budget_usd)
+            )
+            return rows.all()
+
     async def reserve_budget(self, team_id, key_id, estimate):
         async with self.sessions.begin() as session:
             budget = (

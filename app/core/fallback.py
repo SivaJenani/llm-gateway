@@ -2,6 +2,7 @@ import asyncio
 import logging
 import random
 
+from ..metrics import provider_attempt
 from .errors import AllProvidersFailed, ProviderError
 
 log = logging.getLogger("gateway.fallback")
@@ -35,9 +36,13 @@ async def execute(
                 break
             total_attempts += 1
             try:
-                result = await (
-                    invoke(adapter) if invoke else adapter.complete(messages, max_tokens, timeout)
-                )
+                with provider_attempt(adapter, attempt + 1, fallback_reason) as span:
+                    result = await (
+                        invoke(adapter)
+                        if invoke
+                        else adapter.complete(messages, max_tokens, timeout)
+                    )
+                    span.set_attribute("model", result["model"])
             except ProviderError as e:
                 last = e
                 failure_reason = f"{adapter.name}:{e.reason}"

@@ -1,14 +1,19 @@
+import asyncio
+import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from opentelemetry.trace import NoOpTracer
+from prometheus_client import CONTENT_TYPE_LATEST
 from redis.asyncio import Redis
+from sqlalchemy import text
 
+from . import metrics
 from .api import admin, chat, dashboard
 from .config import Settings
 from .core.auth import require_admin
@@ -44,6 +49,10 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
             stack.push_async_callback(db.dispose)
             stack.push_async_callback(redis.aclose)
             await db.migrate()
+            if settings.otel_exporter_otlp_traces_endpoint:
+                provider = metrics.configure_tracing(settings.otel_exporter_otlp_traces_endpoint)
+                app.state.tracer = provider.get_tracer("gateway")
+                stack.push_async_callback(asyncio.to_thread, provider.shutdown)
             for adapter in route:
                 if isinstance(adapter, ProviderAdapter):
                     adapter.client = await stack.enter_async_context(httpx.AsyncClient())
@@ -59,7 +68,9 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
         allow_headers=["Authorization", "Content-Type"],
         expose_headers=["X-Request-ID", "Retry-After"],
     )
+    app.add_middleware(metrics.ChatTelemetry)
     app.add_middleware(RequestLoggingMiddleware)
+    app.state.tracer = NoOpTracer()
     app.state.settings = settings
     app.state.repo = Repository(db.session_factory)
     app.state.db = db
@@ -92,9 +103,35 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
             },
         )
 
-    @app.get("/metrics", dependencies=[Depends(require_admin)])
-    async def metrics_endpoint():
-        # Restrict this route at the reverse proxy in production.
-        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+    @app.get("/ready")
+    async def ready(response: Response):
+        async def postgres():
+            async with db.engine.connect() as conn:
+                return await conn.scalar(text("SELECT 1")) == 1
+
+        async def probe(check):
+            try:
+                async with asyncio.timeout(2):
+                    return bool(await check())
+            except Exception:
+                return False
+
+        pg_ok, redis_ok = await asyncio.gather(probe(postgres), probe(redis.ping))
+        healthy = pg_ok and redis_ok
+        response.status_code = 200 if healthy else 503
+        return {
+            "status": "ready" if healthy else "unavailable",
+            "postgres": pg_ok,
+            "redis": redis_ok,
+        }
+
+    @app.get("/metrics")
+    async def metrics_endpoint(request: Request):
+        supplied = request.headers.get("authorization", "")
+        if not settings.metrics_token or not secrets.compare_digest(
+            supplied.encode(), ("Bearer " + settings.metrics_token).encode()
+        ):
+            await require_admin(request, request.headers.get("x-admin-token"))
+        return Response(await metrics.scrape(app.state), media_type=CONTENT_TYPE_LATEST)
 
     return app
