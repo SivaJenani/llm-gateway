@@ -1,6 +1,7 @@
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import Depends, FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -16,6 +17,7 @@ from .core.circuit_breaker import Breaker
 from .core.logging import RequestLoggingMiddleware, configure_logging
 from .db import Database
 from .providers import build_route
+from .providers.base import ProviderAdapter
 from .repository import Repository
 
 
@@ -38,10 +40,15 @@ def create_app(settings: Settings | None = None, redis=None, route=None) -> Fast
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await db.migrate()
-        yield
-        await redis.aclose()
-        await db.dispose()
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(db.dispose)
+            stack.push_async_callback(redis.aclose)
+            await db.migrate()
+            for adapter in route:
+                if isinstance(adapter, ProviderAdapter):
+                    adapter.client = await stack.enter_async_context(httpx.AsyncClient())
+                    stack.callback(setattr, adapter, "client", None)
+            yield
 
     app = FastAPI(title="LLM Gateway", version="1.0.0", lifespan=lifespan)
     app.add_middleware(BodyLimitMiddleware, limit=settings.max_body_bytes)

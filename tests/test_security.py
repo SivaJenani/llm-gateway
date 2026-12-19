@@ -1,5 +1,7 @@
 import asyncio
 import os
+import time
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -78,7 +80,14 @@ async def test_model_specific_accounting(settings, make_client):
     assert r.json()["gateway"]["cost_usd"] == (10 * 5 + 20 * 10) / 1_000_000
 
 
-async def test_redis_atomic_admission(settings):
+@pytest.fixture
+def fixed_window(monkeypatch):
+    clock = Mock()
+    clock.time.return_value = time.time()
+    monkeypatch.setattr("app.core.rate_limit.time", clock)
+
+
+async def test_redis_atomic_admission(settings, fixed_window):
     url = os.getenv("TEST_REDIS_URL")
     if not url:
         pytest.skip("Set TEST_REDIS_URL to exercise Redis")
@@ -94,6 +103,26 @@ async def test_redis_atomic_admission(settings):
                 10,
             )
 
-        results = await asyncio.gather(admit(team), admit(team + 1), return_exceptions=True)
+        results = await asyncio.gather(
+            *(admit(team + i) for i in range(10)), return_exceptions=True
+        )
         assert results.count(None) == 1
-        assert any(isinstance(r, HTTPException) and r.status_code == 429 for r in results)
+        assert sum(isinstance(r, HTTPException) and r.status_code == 429 for r in results) == 9
+
+
+async def test_rejected_team_tokens_leave_all_counters_unchanged(settings, fixed_window):
+    url = os.getenv("TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Set TEST_REDIS_URL to exercise Redis")
+    team = uuid4().int
+    settings.team_tpm_limit = 10
+    settings.team_rpm_limit = 2
+    auth = {"team_id": team, "key_id": team, "rpm_limit": 1, "tpm_limit": 10}
+    async with Redis.from_url(url) as redis:
+        await check_rate_limit(redis, auth, settings, 6)
+        second = {**auth, "key_id": team + 1}
+        with pytest.raises(HTTPException) as denied:
+            await check_rate_limit(redis, second, settings, 7)
+        assert denied.value.status_code == 429
+        assert 1 <= int(denied.value.headers["Retry-After"]) <= 60
+        await check_rate_limit(redis, second, settings, 4)

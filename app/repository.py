@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Integer, cast, delete, func, or_, select, update
+from sqlalchemy import Integer, cast, delete, func, insert, literal, or_, select, update
 
 from .models import ApiKey, Model, Provider, RoutingPolicy, Team, UsageLog
 
@@ -45,17 +45,44 @@ class Repository:
             key.is_active = False
         return True
 
+    @staticmethod
+    def _active_key_query(digest):
+        return select(ApiKey).where(
+            ApiKey.key_hash == digest,
+            ApiKey.is_active.is_(True),
+            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > datetime.now(timezone.utc)),
+        )
+
     async def active_key(self, digest):
         async with self.sessions() as s:
-            return await s.scalar(
-                select(ApiKey).where(
-                    ApiKey.key_hash == digest,
-                    ApiKey.is_active.is_(True),
-                    or_(
-                        ApiKey.expires_at.is_(None), ApiKey.expires_at > datetime.now(timezone.utc)
-                    ),
-                )
-            )
+            return await s.scalar(self._active_key_query(digest))
+
+    async def key_with_policy(self, digest):
+        """Read current credentials and the ordered team policy in one snapshot."""
+        policy = (
+            self._policy_query()
+            .add_columns(RoutingPolicy.team_id, RoutingPolicy.priority)
+            .subquery()
+        )
+        query = (
+            self._active_key_query(digest)
+            .with_only_columns(ApiKey.id, ApiKey.team_id, ApiKey.rpm_limit, ApiKey.tpm_limit)
+            .add_columns(policy.c.provider, policy.c.model, policy.c.strategy, policy.c.weight)
+            .outerjoin(policy, policy.c.team_id == ApiKey.team_id)
+            .order_by(policy.c.priority)
+        )
+        async with self.sessions() as s:
+            rows = (await s.execute(query)).all()
+        if not rows:
+            return None
+        key = rows[0]
+        return {
+            "key_id": key.id,
+            "team_id": key.team_id,
+            "rpm_limit": key.rpm_limit,
+            "tpm_limit": key.tpm_limit,
+            "policy": rows if key.provider is not None else [],
+        }
 
     async def budget_exhausted(self, team_id):
         start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -81,23 +108,31 @@ class Repository:
                 return None
             now = datetime.now(timezone.utc)
             start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-            spent = await session.scalar(
-                select(func.coalesce(func.sum(UsageLog.cost_usd), 0)).where(
-                    UsageLog.team_id == team_id, UsageLog.created_at >= start
+            # Read spend after acquiring the team lock so prior reservations are visible.
+            cost = func.coalesce(func.sum(UsageLog.cost_usd), 0)
+            monthly = (
+                select(cost.label("spent"))
+                .where(UsageLog.team_id == team_id, UsageLog.created_at >= start)
+                .subquery()
+            )
+            eligible = select(
+                literal(team_id),
+                literal(key_id),
+                literal("pending"),
+                literal(estimate),
+                literal(now),
+            ).where(monthly.c.spent < budget, monthly.c.spent + estimate <= budget)
+            reservation = await session.scalar(
+                insert(UsageLog.metadata.tables[UsageLog.__tablename__])
+                .from_select(
+                    ["team_id", "api_key_id", "status", "cost_usd", "created_at"],
+                    eligible,
                 )
+                .returning(UsageLog.id)
             )
-            if spent >= budget or spent + estimate > budget:
+            if reservation is None:
                 raise BudgetExceeded
-            reservation = UsageLog(
-                team_id=team_id,
-                api_key_id=key_id,
-                status="pending",
-                cost_usd=estimate,
-                created_at=now,
-            )
-            session.add(reservation)
-            await session.flush()
-            return reservation.id
+            return reservation
 
     async def log_usage(self, reservation_id=None, **fields):
         async with self.sessions.begin() as s:
@@ -142,21 +177,27 @@ class Repository:
                 for provider, count, tokens, cost, latency, fallback in (await s.execute(q)).all()
             ]
 
-    async def routing_policy(self, team_id):
-        async with self.sessions() as s:
-            query = (
-                select(
-                    Provider.name.label("provider"),
-                    Model.name.label("model"),
-                    RoutingPolicy.strategy,
-                    RoutingPolicy.weight,
-                )
-                .select_from(RoutingPolicy)
-                .join(Model)
-                .join(Provider)
-                .where(RoutingPolicy.team_id == team_id)
-                .order_by(RoutingPolicy.priority)
+    @staticmethod
+    def _policy_query():
+        return (
+            select(
+                Provider.name.label("provider"),
+                Model.name.label("model"),
+                RoutingPolicy.strategy,
+                RoutingPolicy.weight,
             )
+            .select_from(RoutingPolicy)
+            .join(Model)
+            .join(Provider)
+        )
+
+    async def routing_policy(self, team_id):
+        query = (
+            self._policy_query()
+            .where(RoutingPolicy.team_id == team_id)
+            .order_by(RoutingPolicy.priority)
+        )
+        async with self.sessions() as s:
             return (await s.execute(query)).all()
 
     async def recent_latencies(self, team_id):

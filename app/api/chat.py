@@ -53,7 +53,7 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
         16 + len(m.role.encode()) + len(m.content.encode()) for m in req.messages
     )
     await check_rate_limit(st.redis, auth, st.settings, input_allowance + req.max_tokens)
-    route = await select_route(st, auth["team_id"], input_allowance, req.max_tokens)
+    route = await select_route(st, auth, input_allowance, req.max_tokens)
     prices = {
         adapter.name: st.settings.price(adapter.name, getattr(adapter, "model", ""))
         for adapter in route
