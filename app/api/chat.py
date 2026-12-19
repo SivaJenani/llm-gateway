@@ -53,7 +53,7 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
         16 + len(m.role.encode()) + len(m.content.encode()) for m in req.messages
     )
     await check_rate_limit(st.redis, auth, st.settings, input_allowance + req.max_tokens)
-    route = await select_route(st, auth["team_id"], input_allowance, req.max_tokens)
+    route = await select_route(st, auth, input_allowance, req.max_tokens)
     prices = {
         adapter.name: st.settings.price(adapter.name, getattr(adapter, "model", ""))
         for adapter in route
@@ -88,6 +88,8 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
             ),
         )
     except ClientDisconnected:
+        metrics.REQUESTS.labels("none", "cancelled").inc()
+        metrics.LATENCY.labels("none").observe(time.perf_counter() - started)
         await st.repo.log_usage(
             reservation_id=reservation,
             team_id=auth["team_id"],
@@ -106,6 +108,7 @@ async def chat(req: ChatRequest, request: Request, auth: dict = Depends(authenti
             latency_ms=latency_ms,
         )
         metrics.REQUESTS.labels("none", "failed").inc()
+        metrics.LATENCY.labels("none").observe(latency_ms / 1000)
         if isinstance(e, ProviderError) and e.status in (400, 422):
             raise HTTPException(e.status, "Upstream rejected the request")
         raise HTTPException(502, "All providers failed")

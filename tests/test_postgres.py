@@ -116,25 +116,60 @@ async def test_concurrent_budget_reservations(pg):
     team = await repo.create_team("limited", 1.0)
     key = await repo.issue_key(team.id, "a" * 64, "gw-test", 20)
     results = await asyncio.gather(
-        *(repo.reserve_budget(team.id, key.id, 0.75) for _ in range(2)), return_exceptions=True
+        *(repo.reserve_budget(team.id, key.id, 0.75) for _ in range(10)), return_exceptions=True
     )
-    assert sum(isinstance(result, BudgetExceeded) for result in results) == 1
+    assert sum(isinstance(result, BudgetExceeded) for result in results) == 9
     reservation = next(result for result in results if isinstance(result, int))
     await repo.log_usage(reservation_id=reservation, status="failed")
-    assert await repo.reserve_budget(team.id, key.id, 0.75)
+    replacement = await repo.reserve_budget(team.id, key.id, 0.75)
+    await repo.log_usage(reservation_id=replacement, status="ok", cost_usd=0.75)
+    assert await repo.reserve_budget(team.id, key.id, 0.25)
+    assert await repo.budget_exhausted(team.id)
+    with pytest.raises(BudgetExceeded):
+        await repo.reserve_budget(team.id, key.id, 0.0)
 
 
 async def test_team_policy_replacement_postgres(pg):
     await migrate(pg, command.upgrade, "head")
     repo = Repository(async_sessionmaker(pg, expire_on_commit=False))
     team = await repo.create_team("policy-test", None)
+    key = await repo.issue_key(team.id, "b" * 64, "gw-test", 20)
+    other = await repo.create_team("other", None)
+    await repo.issue_key(other.id, "c" * 64, "gw-other", 10)
     entries = [("openai", "model-a", 1), ("ollama", "model-b", 3)]
     assert await repo.replace_policy(team.id, "weighted", entries)
+    assert (await repo.key_with_policy("c" * 64))["policy"] == []
+    auth = await repo.key_with_policy("b" * 64)
+    assert [(r.provider, r.model, r.weight) for r in auth["policy"]] == entries
     assert [(r.provider, r.weight) for r in await repo.routing_policy(team.id)] == [
         ("openai", 1),
         ("ollama", 3),
     ]
     assert await repo.replace_policy(team.id, "latency", entries[::-1])
+    updated = await repo.key_with_policy("b" * 64)
+    assert [(r.provider, r.strategy) for r in updated["policy"]] == [
+        ("ollama", "latency"),
+        ("openai", "latency"),
+    ]
     assert [r.strategy for r in await repo.routing_policy(team.id)] == ["latency", "latency"]
     assert await repo.replace_policy(team.id, "priority", [])
     assert not await repo.routing_policy(team.id)
+    assert (await repo.key_with_policy("b" * 64))["policy"] == []
+    await repo.revoke_key(key.id)
+    assert await repo.key_with_policy("b" * 64) is None
+
+
+async def test_personal_dashboard_postgres(pg):
+    await migrate(pg, command.upgrade, "head")
+    repo = Repository(async_sessionmaker(pg, expire_on_commit=False))
+    team = await repo.register("alice", "test-hash", 1.0)
+    key = await repo.issue_key(team, "d" * 64, "gw-demo", 60)
+    reservation = await repo.reserve_budget(team, key.id, 0.75)
+    pending = await repo.dashboard(team)
+    assert pending["requests"] == 0 and pending["reserved"] == 0.75
+    await repo.log_usage(reservation_id=reservation, status="ok", cost_usd=0.5, prompt_tokens=8)
+    summary = await repo.dashboard(team)
+    assert summary["tokens"] == 8 and summary["spent"] == 0.5
+    assert summary["reserved"] == 0
+    assert summary["keys"][0]["prefix"] == "gw-demo"
+    assert "key_hash" not in summary["keys"][0]

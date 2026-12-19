@@ -3,7 +3,7 @@ import json
 import math
 import time
 from abc import ABC, abstractmethod
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -30,6 +30,7 @@ def retry_after_seconds(value: str | None) -> float | None:
 
 class ProviderAdapter(ABC):
     protocol: str
+    client: httpx.AsyncClient | None = None
 
     def request_parts(self, messages, max_tokens):
         raise ProviderError("Streaming unsupported by provider", 501)
@@ -43,9 +44,14 @@ class ProviderAdapter(ABC):
     @asynccontextmanager
     async def _response(self, url: str, headers: dict, body: dict, timeout: float):
         try:
-            async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout) as client:
+            pool = nullcontext(self.client) if self.client is not None else httpx.AsyncClient()
+            async with asyncio.timeout(timeout), pool as client:
                 async with client.stream(
-                    "POST", url, headers={**headers, "Accept-Encoding": "identity"}, json=body
+                    "POST",
+                    url,
+                    headers={**headers, "Accept-Encoding": "identity"},
+                    json=body,
+                    timeout=timeout,
                 ) as response:
                     if response.status_code != 200:
                         raise ProviderError(

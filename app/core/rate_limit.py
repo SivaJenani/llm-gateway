@@ -1,36 +1,43 @@
 import time
 
 from fastapi import HTTPException
-from redis.exceptions import WatchError
+
+# KEYS and the first four arguments follow key RPM, key TPM, team RPM, team TPM.
+# Check every limit before writing so rejected requests consume no allowance.
+_RESERVE = """
+local increments = {1, tonumber(ARGV[5]), 1, tonumber(ARGV[5])}
+for i, key in ipairs(KEYS) do
+    local count = tonumber(redis.call('GET', key) or '0')
+    if count + increments[i] > tonumber(ARGV[i]) then
+        return 0
+    end
+end
+for i, key in ipairs(KEYS) do
+    redis.call('INCRBY', key, increments[i])
+    redis.call('EXPIREAT', key, ARGV[6])
+end
+return 1
+"""
 
 
 async def check_rate_limit(redis, auth, settings, tokens: int) -> None:
     """Reserve one request and its token allowance atomically at both scopes."""
-    async with redis.pipeline() as pipe:
-        while True:
-            now = int(time.time())
-            window = now // 60
-            end = (window + 1) * 60
-            limits = [
-                (f"rl:{auth['key_id']}:{window}", 1, auth["rpm_limit"]),
-                (f"tpm:key:{auth['key_id']}:{window}", tokens, auth["tpm_limit"]),
-                (f"rpm:team:{auth['team_id']}:{window}", 1, settings.team_rpm_limit),
-                (f"tpm:team:{auth['team_id']}:{window}", tokens, settings.team_tpm_limit),
-            ]
-            keys = [key for key, _, _ in limits]
-            try:
-                await pipe.watch(*keys)
-                counts = await pipe.mget(keys)
-                for count, (_, increment, limit) in zip(counts, limits):
-                    if int(count or 0) + increment > limit:
-                        raise HTTPException(
-                            429, "Rate limit exceeded", headers={"Retry-After": str(end - now)}
-                        )
-                pipe.multi()
-                for key, increment, _ in limits:
-                    pipe.incrby(key, increment)
-                    pipe.expireat(key, end + 1)
-                await pipe.execute()
-                return
-            except WatchError:
-                continue
+    now = int(time.time())
+    window = now // 60
+    end = (window + 1) * 60
+    admitted = await redis.eval(
+        _RESERVE,
+        4,
+        f"rl:{auth['key_id']}:{window}",
+        f"tpm:key:{auth['key_id']}:{window}",
+        f"rpm:team:{auth['team_id']}:{window}",
+        f"tpm:team:{auth['team_id']}:{window}",
+        auth["rpm_limit"],
+        auth["tpm_limit"],
+        settings.team_rpm_limit,
+        settings.team_tpm_limit,
+        tokens,
+        end + 1,
+    )
+    if not admitted:
+        raise HTTPException(429, "Rate limit exceeded", headers={"Retry-After": str(end - now)})

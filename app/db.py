@@ -12,6 +12,9 @@ class Database:
             from sqlalchemy.pool import StaticPool
 
             kwargs = {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
+        elif url.startswith("postgresql"):
+            # Retain connections across bursts while keeping the 15-connection worker cap.
+            kwargs = {"pool_size": 10, "max_overflow": 5}
         self.engine = create_async_engine(url, **kwargs)
         self.session_factory = async_sessionmaker(self.engine, expire_on_commit=False)
 

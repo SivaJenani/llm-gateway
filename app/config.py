@@ -26,8 +26,11 @@ class Settings(BaseSettings):
     admin_token: str = Field(min_length=1, repr=False)
 
     audit_token: str | None = Field(default=None, repr=False)
+    metrics_token: str | None = Field(default=None, repr=False)
+    otel_exporter_otlp_traces_endpoint: str | None = None
     dashboard_origin: str = "http://localhost:8000"
     team_rpm_limit: PositiveInt = 600
+    signup_budget_usd: NonNegativeFloat | None = None
     team_tpm_limit: PositiveInt = 500000
     max_body_bytes: PositiveInt = 131072
     model_prices: dict[str, tuple[NonNegativeFloat, NonNegativeFloat]] = Field(default_factory=dict)

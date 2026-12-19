@@ -1,0 +1,33 @@
+groups:
+  - name: gateway
+    rules:
+      - alert: GatewayErrorsHigh
+        expr: sum(rate(gateway_chat_http_total{status=~"5.."}[2m])) / sum(rate(gateway_chat_http_total[2m])) > 0.05
+        for: 10s
+        labels: {severity: critical}
+        annotations:
+          summary: More than 5% of chat responses are server errors over two minutes.
+      - alert: GatewayFallbackSpike
+        expr: sum(rate(gateway_fallbacks_total[2m])) / sum(rate(gateway_requests_total{status="ok"}[2m])) > 0.20
+        for: 10s
+        labels: {severity: warning}
+        annotations:
+          summary: More than 20% of successful responses used a fallback over two minutes.
+      - alert: ProviderDown
+        expr: gateway_circuit_open == 1
+        for: 5s
+        labels: {severity: critical}
+        annotations:
+          summary: 'The {{ $labels.provider }} circuit is open. Check provider attempt traces.'
+      - alert: BudgetNearLimit
+        expr: gateway_budget_ratio >= 0.9
+        for: 10s
+        labels: {severity: warning}
+        annotations:
+          summary: 'Team {{ $labels.team_id }} has used or reserved at least 90% of its monthly budget.'
+      - alert: GatewayScrapeFailed
+        expr: up{job="gateway"} == 0
+        for: 15s
+        labels: {severity: critical}
+        annotations:
+          summary: Gateway scrape failed. Check /ready and the metrics token.

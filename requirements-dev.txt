@@ -4,3 +4,4 @@ mypy==1.16.1
 pytest-cov==6.2.1
 pre-commit==4.2.0
 respx==0.22.0
+fakeredis[lua]==2.26.2

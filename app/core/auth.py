@@ -16,15 +16,10 @@ async def authenticate(request: Request, authorization: str | None = Header(defa
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Missing bearer token")
     raw = authorization[7:].strip()
-    key = await request.app.state.repo.active_key(hash_key(raw))
-    if key is None or not key.is_active:
+    auth = await request.app.state.repo.key_with_policy(hash_key(raw))
+    if auth is None:
         raise HTTPException(401, "Invalid API key")
-    return {
-        "key_id": key.id,
-        "team_id": key.team_id,
-        "rpm_limit": key.rpm_limit,
-        "tpm_limit": key.tpm_limit,
-    }
+    return auth
 
 
 async def require_admin(request: Request, x_admin_token: str | None = Header(default=None)) -> None:

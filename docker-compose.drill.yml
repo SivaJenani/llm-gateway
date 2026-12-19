@@ -1,0 +1,45 @@
+services:
+  gateway:
+    image: llm-gateway-drill-gateway
+    pull_policy: never
+    build: .
+    environment:
+      ADMIN_TOKEN: ${DRILL_ADMIN_TOKEN:?Set a temporary drill credential}
+      DATABASE_URL: postgresql+asyncpg://benchmark:benchmark@postgres/benchmark
+      REDIS_URL: redis://redis:6379/0
+      PROVIDER_ORDER: ollama,ollama_backup
+      OLLAMA_BASE_URL: http://primary:8000
+      OLLAMA_BACKUP_URL: http://backup:8000
+      OLLAMA_MODEL: drill-model
+      OLLAMA_OUTPUT_PRICE: 1
+      BREAKER_THRESHOLD: 1
+      BREAKER_COOLDOWN: 45
+      REQUEST_TIMEOUT: 3
+    ports: ["127.0.0.1:18061:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: benchmark
+      POSTGRES_PASSWORD: benchmark
+      POSTGRES_DB: benchmark
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U benchmark"]
+      interval: 2s
+      retries: 15
+  redis:
+    image: redis:7
+  primary: &stub
+    image: llm-gateway-drill-gateway
+    pull_policy: never
+    volumes: ["./observability/stub.py:/srv/stub.py:ro"]
+    command: ["uvicorn", "stub:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  backup: *stub

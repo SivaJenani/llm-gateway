@@ -32,12 +32,12 @@ def weighted(candidates):
 STRATEGIES = {"priority": priority, "cost": cost, "latency": latency, "weighted": weighted}
 
 
-async def select_route(state, team_id, input_tokens, output_tokens):
-    rows = await state.repo.routing_policy(team_id)
+async def select_route(state, auth, input_tokens, output_tokens):
+    rows = auth["policy"]
     if not rows:
         return state.route
     strategy = rows[0].strategy
-    latencies = await state.repo.recent_latencies(team_id) if strategy == "latency" else {}
+    latencies = await state.repo.recent_latencies(auth["team_id"]) if strategy == "latency" else {}
     adapters = {(a.name, getattr(a, "model", "")): a for a in state.route}
     candidates = []
     for row in rows:

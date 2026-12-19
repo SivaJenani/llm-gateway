@@ -1,0 +1,29 @@
+name: llm-gateway-n1
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: benchmark
+      POSTGRES_USER: benchmark
+      POSTGRES_PASSWORD: benchmark
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U benchmark -d benchmark"]
+      interval: 2s
+      retries: 20
+  redis:
+    image: redis:7
+  run:
+    build: ..
+    volumes:
+      - .:/srv/benchmarks:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_started}
+    environment:
+      DATABASE_URL: postgresql+asyncpg://benchmark:benchmark@postgres/benchmark
+      REDIS_URL: redis://redis:6379/0
+      ADMIN_TOKEN: local-benchmark-only
+      TEAM_RPM_LIMIT: 20000
+      TEAM_TPM_LIMIT: 2000000
+    command: ["python", "-m", "benchmarks.n1"]
